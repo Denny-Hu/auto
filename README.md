@@ -28,13 +28,15 @@ auto/
 ├─ deepseek-harness/   # DeepSeek Harness 上游源码（子模块）
 ├─ kicad-source/       # KiCad 10.0.5 源码镜像（子模块）
 ├─ dsh-autoeda/        # 原生 DSH 插件 + Python 硬件引擎 + 测试 + 详细文档
+├─ docs/               # 生成链路与实时预览边界总结
 ├─ .gitmodules
 ├─ .gitignore
 └─ README.md
 ```
 
 详细架构、设计 JSON 字段、工具参数、CLI 协议和验证记录见
-[`dsh-autoeda/README.md`](dsh-autoeda/README.md)。
+[`dsh-autoeda/README.md`](dsh-autoeda/README.md)；批处理生成链路与非实时预览边界见
+[`docs/schematic-generation-summary.md`](docs/schematic-generation-summary.md)。
 
 ## 已接入的 5 个 DSH 工具
 
