@@ -166,6 +166,7 @@ KiCad 不会监听外部 `.kicad_sch` 文件变化，其 IPC API 也没有“重
 - 已有 KiCad 窗口：`eeschema.exe` PID `1564`，HWND `1643982`，窗口类 `wxWindowNR`
 - 窗口标题：`8051_min_system — 原理图编辑器`（无 `*`，无残留模态框）
 - 退出码：`0`
+- 归档时间流：[`demo-runs/2026-12-27-8051-progressive/README.md`](demo-runs/2026-12-27-8051-progressive/README.md)（本节记录的是 17:30 那次演示；同目录另存了 17:46 那次 `stage_delay_ms=6000` 运行的 `8051_min_system.progress.jsonl` 原文、逐事件时间线与同一 KiCad 窗口的截图）
 
 四阶段事件与磁盘快照：
 

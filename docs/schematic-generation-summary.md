@@ -4,6 +4,7 @@
 - 项目目录：`C:\Users\user1\orca\projects\auto`
 - 关联示例：`dsh-autoeda/examples/8051_min_system.json`
 - 关联文档：[`progressive-generation-and-auto-refresh.md`](progressive-generation-and-auto-refresh.md)（渐进生成与 KiCad 自动刷新的实现、协议与实测）
+- 归档时间流：[`demo-runs/2026-12-27-8051-progressive/README.md`](demo-runs/2026-12-27-8051-progressive/README.md)（17:46 与 17:30 两次渐进演示的原始 NDJSON、逐事件时间线与真实窗口截图）
 - 关联提交：`6475f19`（DSH × KiCad 集成）、`539faf1`（8051 示例）、`28d7a79`（初版总结）、本轮「渐进生成 + 自动刷新」
 
 ## 1. 核心结论
@@ -159,6 +160,8 @@
 这些是 **KiCad GUI 真实运行窗口截图**，不是 SVG 预览或重绘图。拼版中左上为空图纸、右上是已摆放未连线的 15 个器件、左下已出现网络标签/电源符号/导线、右下是补齐 `PWR_FLAG` 的最终图，证明窗口经过了 4 次完整快照重载；但仍应理解为“整图快照切换”，而不是“逐线实时生成过程”。
 
 已知现象：KiCad 打开生成文件时会在顶部显示“此文件由较旧版本的 KiCad 创建，保存文件时将转换为新版格式”的提示条。它来自生成文件写入的格式版本号；窗口标题无 `*`，不影响 Revert 刷新与 `kicad-cli` ERC。
+
+归档：本节的 17:30 演示（`stage_delay_ms=2500`，`elapsed_ms=38175.3`）与 17:46 另一次演示（`stage_delay_ms=6000`，`elapsed_ms=36130.5`）的原始事件流、逐事件时间线及上述截图已保存到 [`demo-runs/2026-12-27-8051-progressive/`](demo-runs/2026-12-27-8051-progressive/README.md)。
 
 ## 7. 复现命令
 

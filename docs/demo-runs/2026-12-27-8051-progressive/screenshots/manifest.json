@@ -1,0 +1,156 @@
+{
+  "target": "C:\\Users\\user1\\orca\\projects\\auto\\autoeda-out\\8051_min_system.kicad_sch",
+  "kicad_pid": 1564,
+  "kicad_hwnd": 1643982,
+  "stage_delay_ms": 2500,
+  "stages": [
+    {
+      "path": "autoeda-out/progressive-stage-1-design_loaded.png",
+      "size": [
+        1483,
+        912
+      ],
+      "rect": [
+        20,
+        22,
+        1503,
+        934
+      ],
+      "iconic": false,
+      "foreground": true,
+      "index": 1,
+      "name": "design_loaded",
+      "file_size": 768,
+      "counts": {
+        "symbols": 0,
+        "power_symbols": 0,
+        "wires": 0,
+        "junctions": 0,
+        "no_connects": 0,
+        "labels": 0,
+        "sheets": 0,
+        "lib_symbols": 0
+      },
+      "refresh_status": "refreshed",
+      "window_title": "8051_min_system — 原理图编辑器"
+    },
+    {
+      "path": "autoeda-out/progressive-stage-2-symbols_placed.png",
+      "size": [
+        1483,
+        912
+      ],
+      "rect": [
+        20,
+        22,
+        1503,
+        934
+      ],
+      "iconic": false,
+      "foreground": true,
+      "index": 2,
+      "name": "symbols_placed",
+      "file_size": 62472,
+      "counts": {
+        "symbols": 15,
+        "power_symbols": 0,
+        "wires": 0,
+        "junctions": 0,
+        "no_connects": 0,
+        "labels": 0,
+        "sheets": 0,
+        "lib_symbols": 9
+      },
+      "refresh_status": "refreshed",
+      "window_title": "8051_min_system — 原理图编辑器"
+    },
+    {
+      "path": "autoeda-out/progressive-stage-3-nets_connected.png",
+      "size": [
+        1483,
+        912
+      ],
+      "rect": [
+        20,
+        22,
+        1503,
+        934
+      ],
+      "iconic": false,
+      "foreground": true,
+      "index": 3,
+      "name": "nets_connected",
+      "file_size": 110527,
+      "counts": {
+        "symbols": 15,
+        "power_symbols": 13,
+        "wires": 91,
+        "junctions": 0,
+        "no_connects": 0,
+        "labels": 78,
+        "sheets": 0,
+        "lib_symbols": 11
+      },
+      "refresh_status": "refreshed",
+      "window_title": "8051_min_system — 原理图编辑器"
+    },
+    {
+      "path": "autoeda-out/progressive-stage-4-power_flags_added.png",
+      "size": [
+        1483,
+        912
+      ],
+      "rect": [
+        20,
+        22,
+        1503,
+        934
+      ],
+      "iconic": false,
+      "foreground": true,
+      "index": 4,
+      "name": "power_flags_added",
+      "file_size": 117944,
+      "counts": {
+        "symbols": 15,
+        "power_symbols": 17,
+        "wires": 93,
+        "junctions": 0,
+        "no_connects": 0,
+        "labels": 78,
+        "sheets": 0,
+        "lib_symbols": 12
+      },
+      "refresh_status": "refreshed",
+      "window_title": "8051_min_system — 原理图编辑器"
+    }
+  ],
+  "exit_code": 0,
+  "elapsed_ms": 39879.1,
+  "final_screenshot": {
+    "path": "autoeda-out/8051_min_system_progressive_final.png",
+    "size": [
+      1483,
+      912
+    ],
+    "rect": [
+      20,
+      22,
+      1503,
+      934
+    ],
+    "iconic": false,
+    "foreground": true
+  },
+  "window_after": {
+    "rect": [
+      20,
+      22,
+      1503,
+      934
+    ],
+    "iconic": false,
+    "foreground": true,
+    "title": "8051_min_system — 原理图编辑器"
+  }
+}

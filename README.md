@@ -174,7 +174,8 @@ Pop-Location
 - 示例电路 `8051_min_system.json`：15 器件、39 网络，KiCad ERC 0 error / 0 warning
 - 渐进生成真实演示（KiCad 10.0.5，`eeschema.exe` PID `1564`，HWND `1643982`）：8051 最小系统
   4 个阶段全部 `refreshed`（4 次 Revert 整图重载），最终 ERC 0 error / 0 warning，耗时约 38.2 s；
-  四阶段真实窗口截图拼版见 `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）
+  四阶段真实窗口截图拼版见 `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）；
+  原始事件流、逐事件时间线与截图归档在 [`docs/demo-runs/2026-12-27-8051-progressive/`](docs/demo-runs/2026-12-27-8051-progressive/README.md)
 
 验证边界：已验证插件加载、工具注册、真实 KiCad 工具执行，以及 Windows 上对真实 `eeschema.exe`
 窗口的四阶段刷新；未使用真实 LLM 凭据运行“模型自行发起完整工具调用”的会话，未实现逐导线动画、
