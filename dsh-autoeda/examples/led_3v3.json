@@ -1,0 +1,51 @@
+{
+  "title": "3.3V LED indicator",
+  "rev": "A",
+  "company": "autoeda demo",
+  "paper": "A4",
+  "components": [
+    {
+      "reference": "J1",
+      "lib_id": "Connector_Generic:Conn_01x02",
+      "value": "PWR_3V3",
+      "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+    },
+    {
+      "reference": "R1",
+      "lib_id": "Device:R",
+      "value": "1k",
+      "footprint": "Resistor_SMD:R_0603_1608Metric"
+    },
+    {
+      "reference": "D1",
+      "lib_id": "Device:LED",
+      "value": "Red",
+      "footprint": "LED_SMD:LED_0603_1608Metric"
+    }
+  ],
+  "nets": [
+    {
+      "name": "+3V3",
+      "power": true,
+      "connections": [
+        "J1:1",
+        "R1:1"
+      ]
+    },
+    {
+      "name": "LED_A",
+      "connections": [
+        "R1:2",
+        "D1:2"
+      ]
+    },
+    {
+      "name": "GND",
+      "power": true,
+      "connections": [
+        "J1:2",
+        "D1:1"
+      ]
+    }
+  ]
+}

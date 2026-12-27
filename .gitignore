@@ -1,0 +1,19 @@
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+*.egg-info/
+
+# Node / package tooling
+node_modules/
+
+# Generated autoeda artifacts
+autoeda-out/
+*.kicad_prl
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

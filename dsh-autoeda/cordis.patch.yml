@@ -1,0 +1,5 @@
+# dsh-autoeda bundle layer (DeepSeek Harness >= 0.4).
+# Inserted after the profile's other bundles; users can override the row by id.
+- insert:
+    - id: autoeda-kicad
+      name: '@auto/dsh-autoeda'

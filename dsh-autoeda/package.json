@@ -1,0 +1,43 @@
+{
+  "name": "@auto/dsh-autoeda",
+  "version": "0.1.0",
+  "description": "KiCad schematic auto-design tools for DeepSeek Harness: generate, ERC-validate and export .kicad_sch projects from JSON design documents.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "python",
+    "cordis.patch.yml",
+    "examples",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "kicad",
+    "eda",
+    "schematic",
+    "autoeda"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
+  },
+  "scripts": {
+    "test": "node --test tests/plugin.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
