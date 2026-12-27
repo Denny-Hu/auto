@@ -92,7 +92,8 @@ $env:PYTHONPATH = (Resolve-Path .\dsh-autoeda\python).Path
 '{}' | python -m autoeda doctor
 ```
 
-`dsh-autoeda/examples/led_3v3.json` 是可直接生成并通过 ERC 的 3.3V LED 指示灯示例。
+`dsh-autoeda/examples/led_3v3.json` 是可直接生成并通过 ERC 的 3.3V LED 指示灯示例；
+`dsh-autoeda/examples/8051_min_system.json` 是 15 器件、39 网络的 51 单片机（P8051AH）最小系统示例。
 
 ## 测试
 
@@ -114,6 +115,7 @@ Pop-Location
   `--dump-config` 成功；真实 Cordis 挂载后 5 个工具全部注册，`kicad_doctor` 返回
   `kicad-cli 10.0.5` 和 223 个符号库，卸载后注册工具数从 5 降为 0
 - 示例电路 `led_3v3.json`：KiCad ERC 0 error / 0 warning
+- 示例电路 `8051_min_system.json`：15 器件、39 网络，KiCad ERC 0 error / 0 warning
 
 验证边界：已验证插件加载、工具注册和真实 KiCad 工具执行；未使用真实 LLM 凭据运行“模型自行发起
 完整工具调用”的会话，也未实现 PCB 自动布局布线。

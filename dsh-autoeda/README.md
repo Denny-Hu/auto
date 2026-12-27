@@ -37,6 +37,7 @@ dsh-autoeda/
 ├─ lib/index.js            # Cordis 插件：注册 5 个 kicad_* 工具，spawn Python sidecar
 ├─ python/autoeda/         # 无第三方依赖的 Python 引擎（CLI + 设计/原理图/符号库/网表/ERC/导出）
 ├─ examples/led_3v3.json   # 可直接生成并 ERC 通过的示例：3.3V LED 指示灯
+├─ examples/8051_min_system.json # 51 单片机最小系统：P8051AH + 12 MHz + 复位 + 32 IO 引出
 ├─ tests/                  # Python pytest 测试 + Node 插件测试
 ├─ THIRD_PARTY_NOTICES.md  # 复用代码的来源、commit 与改动
 └─ LICENSE                 # MIT（含上游 dsh-kicad 的版权声明）
@@ -113,7 +114,7 @@ dsh --profile web --dump-config   # 应出现 "# == @auto/dsh-autoeda" 这一层
 }
 ```
 
-完整示例见 `examples/led_3v3.json`。
+LED 最小示例见 `examples/led_3v3.json`；复杂示例见 `examples/8051_min_system.json`（P8051AH，15 器件、39 网络）。
 
 **顶层字段**（未知字段会报 `design_error`）：
 
