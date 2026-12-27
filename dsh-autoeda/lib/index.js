@@ -6,14 +6,18 @@
  *
  *   kicad_doctor             check kicad-cli + KiCad symbol libraries
  *   kicad_search_symbols     find valid `Library:Symbol` ids in the installed libraries
- *   kicad_generate_schematic JSON design document -> .kicad_sch (+ .kicad_pro), optionally ERC-checked
+ *   kicad_generate_schematic JSON design document -> .kicad_sch (+ .kicad_pro), optionally ERC-checked;
+ *                            `progressive: true` writes four complete snapshots and drives a running
+ *                            KiCad schematic editor to reload each one (NDJSON stage stream)
  *   kicad_validate_schematic ERC + electrical netlist of an existing schematic
  *   kicad_export_schematic   SVG / PDF / netlist / BOM / ERC report via kicad-cli
  *
  * All hardware work is done by the dependency-free Python sidecar in
  * `../python/autoeda` (run as `python -m autoeda <action>` with a JSON request
- * on stdin and one JSON response on stdout).  The plugin itself has no npm
- * dependencies, so `dsh plugin add ./dsh-autoeda` works directly from a checkout.
+ * on stdin; most actions answer with one JSON object on stdout, while
+ * `generate_progressive` streams newline-delimited JSON stage events ending in
+ * one `event: "completed"` line).  The plugin itself has no npm dependencies,
+ * so `dsh plugin add ./dsh-autoeda` works directly from a checkout.
  */
 import { spawn } from 'node:child_process'
 import path from 'node:path'
@@ -37,6 +41,9 @@ const TIMEOUTS = {
   validate: 240_000,
   export: 300_000,
 }
+
+/** Default pause between progressive snapshots so each one is visible in KiCad. */
+const DEFAULT_STAGE_DELAY_MS = 1000
 
 /** Error raised for any failure reported by the Python sidecar. */
 export class AutoedaError extends Error {
@@ -146,6 +153,131 @@ export function runSidecar(action, payload, { signal } = {}) {
   })
 }
 
+/**
+ * Run a streaming sidecar action (`generate_progressive`): stdout is newline-delimited JSON, one
+ * event per line (`phase`, `stage`, `completed`).  Every non-terminal event is passed to `onEvent`
+ * and collected in `stage_log`; the `event:"completed"` line supplies the resolved result.
+ * @param {string} action one of generate_progressive
+ * @param {object} payload JSON request body (already includes `workdir` when needed)
+ * @param {{ signal?: AbortSignal, onEvent?: (event: object) => void }} options cancellation signal and event observer
+ * @returns {Promise<object>} the completed result with a `stage_log` array appended
+ */
+export function runSidecarEvents(action, payload, { signal, onEvent } = {}) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError())
+      return
+    }
+    let child
+    try {
+      child = spawn(pythonCommand(), ['-u', '-m', 'autoeda', action], {
+        cwd: PYTHON_ROOT,
+        env: sidecarEnv(),
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+    } catch (error) {
+      reject(new AutoedaError(`could not start "${pythonCommand()}": ${error?.message ?? error}`, 'spawn_error'))
+      return
+    }
+
+    let pending = ''
+    let stderr = ''
+    let settled = false
+    let finalResult
+    let failure
+    const events = []
+    const rawLines = []
+
+    const settle = (fn, value) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      fn(value)
+    }
+    const onAbort = () => {
+      try { child.kill() } catch { /* already gone */ }
+      settle(reject, abortError())
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    const handleLine = line => {
+      const trimmed = line.trim()
+      if (!trimmed) return
+      let event
+      try { event = JSON.parse(trimmed) } catch {
+        if (rawLines.length < 50) rawLines.push(trimmed)
+        return
+      }
+      if (event === null || typeof event !== 'object' || Array.isArray(event)) {
+        if (rawLines.length < 50) rawLines.push(trimmed)
+        return
+      }
+      if (event.ok === false || event.event === 'error') {
+        const detail = event.error && typeof event.error === 'object' ? event.error : {}
+        failure = {
+          kind: typeof detail.type === 'string' ? detail.type : 'autoeda_error',
+          message: typeof detail.message === 'string' ? detail.message : 'the autoeda sidecar reported an error',
+        }
+        return
+      }
+      if (event.event === 'completed') {
+        if (event.result && typeof event.result === 'object') finalResult = event.result
+        return
+      }
+      events.push(event)
+      if (typeof onEvent === 'function') {
+        try { onEvent(event) } catch { /* an observer must never break the stream */ }
+      }
+    }
+
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', chunk => {
+      pending += chunk
+      let index
+      while ((index = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, index)
+        pending = pending.slice(index + 1)
+        handleLine(line)
+      }
+    })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    child.stdin.on('error', () => { /* the process may exit before reading stdin */ })
+    child.on('error', error => {
+      if (error?.name === 'AbortError') settle(reject, abortError())
+      else settle(reject, new AutoedaError(`could not start "${pythonCommand()}": ${error?.message ?? error}`, 'spawn_error'))
+    })
+    child.on('close', code => {
+      if (pending) {
+        handleLine(pending)
+        pending = ''
+      }
+      if (failure) {
+        settle(reject, new AutoedaError(failure.message, failure.kind))
+        return
+      }
+      if (code === 0 && finalResult !== undefined) {
+        settle(resolve, { ...finalResult, stage_log: events })
+        return
+      }
+      const detail = [stderr.trim(), ...rawLines].filter(Boolean).join('\n')
+      const tail = detail.length > 1500 ? `...${detail.slice(-1500)}` : detail
+      settle(reject, new AutoedaError(
+        `the autoeda sidecar exited with code ${code} without a completed result${tail ? `:\n${tail}` : ''}`,
+        'sidecar_error',
+      ))
+    })
+
+    try {
+      child.stdin.end(JSON.stringify(payload ?? {}))
+    } catch (error) {
+      try { child.kill() } catch { /* ignore */ }
+      settle(reject, new AutoedaError(`could not send the request to the sidecar: ${error?.message ?? error}`, 'sidecar_error'))
+    }
+  })
+}
+
 /** Resolve the Session working directory the same way the built-in present tool does. */
 async function workingDirectoryOf(ctx, exec) {
   if (exec?.agent !== undefined && typeof ctx.workingDirectory?.ensure === 'function') {
@@ -240,6 +372,10 @@ const TOOL_SCHEMAS = {
       + '.kicad_sch project file into the working directory, placing parts on a grid, wiring every pin to net labels or power symbols, '
       + 'adding PWR_FLAGs for power rails, and running kicad-cli ERC unless verify is false. Returns the output paths, placement, '
       + 'net list and ERC result; fix any reported ERC errors in the design and call again. '
+      + 'Set progressive:true to also show the build-up in a running KiCad schematic editor: the engine atomically writes four complete '
+      + 'snapshots (design_loaded -> symbols_placed -> nets_connected -> power_flags_added), asks the eeschema window that has the file '
+      + 'open to reload after each snapshot (launching it if open_kicad allows and none is open) and returns the stage log. '
+      + 'This is snapshot-by-snapshot reload, not wire-by-wire animation. '
       + 'Example design: {"title":"LED","components":[{"reference":"J1","lib_id":"Connector_Generic:Conn_01x02","value":"PWR"},'
       + '{"reference":"R1","lib_id":"Device:R","value":"1k"},{"reference":"D1","lib_id":"Device:LED","value":"Red"}],'
       + '"nets":[{"name":"+3V3","connections":["J1:1","R1:1"]},{"name":"LED_A","connections":["R1:2","D1:2"]},'
@@ -252,6 +388,10 @@ const TOOL_SCHEMAS = {
         design: DESIGN_SCHEMA,
         output: { type: 'string', description: 'Schematic path inside the working directory (default "autoeda-out/schematic.kicad_sch"). A matching .kicad_pro is created next to it.' },
         verify: { type: 'boolean', description: 'Run kicad-cli ERC on the generated file and include the result (default true).' },
+        progressive: { type: 'boolean', description: 'Write four complete snapshots, refresh the KiCad editor after each one and return stages + stage_log + refresh_summary (default false: classic single final write).' },
+        stage_delay_ms: { type: 'integer', description: 'Progressive only: pause in milliseconds after each snapshot so it stays visible in the KiCad window (0-10000, default 1000).' },
+        refresh_kicad: { type: 'boolean', description: 'Progressive only: reload the running eeschema window that has the file open after every snapshot (default true). Set false to only write snapshots and the progress log.' },
+        open_kicad: { type: 'boolean', description: 'Progressive only: launch eeschema with the first snapshot when no matching window is open yet (default true). Windows only for automatic refresh.' },
       },
     },
   },
@@ -330,6 +470,17 @@ export function createTools(ctx) {
     async execute(rawArgs, exec) {
       const args = asRecord(rawArgs)
       const cwd = await workingDirectoryOf(ctx, exec)
+      if (args.progressive === true) {
+        return await runSidecarEvents('generate_progressive', {
+          workdir: cwd,
+          design: args.design,
+          output: args.output,
+          verify: args.verify ?? true,
+          stage_delay_ms: args.stage_delay_ms ?? DEFAULT_STAGE_DELAY_MS,
+          refresh_kicad: args.refresh_kicad ?? true,
+          open_kicad: args.open_kicad ?? true,
+        }, { signal: exec?.signal })
+      }
       return await runSidecar('generate', {
         workdir: cwd, design: args.design, output: args.output, verify: args.verify ?? true,
       }, { signal: exec?.signal })

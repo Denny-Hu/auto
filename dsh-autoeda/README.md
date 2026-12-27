@@ -2,11 +2,12 @@
 
 `@auto/dsh-autoeda` 是一个面向 **DeepSeek Harness (DSH) ≥ 0.4** 的原生插件包（bundle）。它把 KiCad 的
 `kicad-cli`、符号库和原理图文件格式接到 DSH 的工具系统上，让模型可以按「设计 JSON → 生成 `.kicad_sch` →
-ERC 校验 → 导出」的闭环自动设计原理图。
+ERC 校验 → 导出」的闭环自动设计原理图；并支持「渐进生成 + KiCad 自动刷新」，在已打开的 KiCad 原理图
+编辑器里看到 4 个阶段的整图快照切换。
 
 - 插件本体：`lib/index.js`（纯 ESM，无 npm 依赖，导出 Cordis 的 `name` / `inject` / `apply`）
 - 硬件引擎：`python/autoeda/`（仅用 Python 标准库）
-- 外部依赖：本机安装的 KiCad（`kicad-cli` + 符号库）
+- 外部依赖：本机安装的 KiCad（`kicad-cli` + 符号库；渐进自动刷新需要 Windows 上的 `eeschema.exe`）
 
 ## 工作原理
 
@@ -15,14 +16,15 @@ DSH 会话 (Agent)
    │  ctx.tools.register(...)  ── 5 个 kicad_* 工具
    ▼
 lib/index.js  (Cordis 插件, 注入 tools + workingDirectory)
-   │  spawn: python -u -m autoeda <action>   (stdin: 1 个 JSON, stdout: 1 个 JSON)
+   │  spawn: python -u -m autoeda <action>
+   │    经典 action：stdin 1 个 JSON → stdout 1 个 JSON
+   │    generate_progressive：stdout 逐行 NDJSON（phase / stage / completed）
    ▼
 python/autoeda/cli.py  →  design / schematic / symbols / geometry / routing / netlist …
-   │  subprocess
+   │  ├─ subprocess → kicad-cli (erc / export / netlist …) + KiCad 符号库 (*.kicad_sym)
+   │  └─ 渐进模式 (Windows) → Win32 窗口消息 → eeschema.exe「放弃变更 / Revert」整图重载
    ▼
-kicad-cli (erc / export / netlist …)  +  KiCad 符号库 (*.kicad_sym)
-   ▼
-<工作目录>/autoeda-out/*.kicad_sch | .kicad_pro | .svg | .pdf | .xml | .net | .csv | -erc.json
+<工作目录>/autoeda-out/*.kicad_sch | .kicad_pro | .svg | .pdf | .xml | .net | .csv | -erc.json | .progress.jsonl
 ```
 
 所有文件写入都被限制在 DSH 会话的工作目录（`workingDirectory`）内：相对路径按工作目录解析，`..`
@@ -36,6 +38,7 @@ dsh-autoeda/
 ├─ cordis.patch.yml        # bundle 配置层：插入 id=autoeda-kicad 的插件行
 ├─ lib/index.js            # Cordis 插件：注册 5 个 kicad_* 工具，spawn Python sidecar
 ├─ python/autoeda/         # 无第三方依赖的 Python 引擎（CLI + 设计/原理图/符号库/网表/ERC/导出）
+│  └─ kicad_gui.py         # Windows 渐进自动刷新：精确匹配 eeschema 窗口并按标签执行 Revert
 ├─ examples/led_3v3.json   # 可直接生成并 ERC 通过的示例：3.3V LED 指示灯
 ├─ examples/8051_min_system.json # 51 单片机最小系统：P8051AH + 12 MHz + 复位 + 32 IO 引出
 ├─ tests/                  # Python pytest 测试 + Node 插件测试
@@ -58,6 +61,9 @@ dsh-autoeda/
 | --- | --- |
 | `AUTOEDA_PYTHON` / `DSH_AUTOEDA_PYTHON` | 插件启动 sidecar 时使用的 Python 命令（默认 `python`） |
 | `AUTOEDA_KICAD_CLI` | 显式指定 `kicad-cli` 可执行文件路径（默认自动探测 `PATH` 与 KiCad 安装目录） |
+| `AUTOEDA_EESCHEMA` | 显式指定 `eeschema.exe` 路径（渐进模式自动刷新/打开 KiCad 窗口时使用；默认自动探测） |
+| `AUTOEDA_KICAD_REVERT_MENU_ID` | 人工验证过的「放弃变更 / Revert」菜单项 ID 覆盖（默认按本地化文字标签匹配） |
+| `AUTOEDA_KICAD_REVERT_YES_ID` | 人工验证过的 Revert 确认按钮 ID 覆盖（默认按按钮文字匹配肯定按钮） |
 
 ## 安装到 DSH profile
 
@@ -81,12 +87,55 @@ dsh --profile web --dump-config   # 应出现 "# == @auto/dsh-autoeda" 这一层
 | --- | --- | --- |
 | `kicad_doctor` | 检查工具链：`kicad-cli` 版本/路径、符号库目录与数量、Python sidecar 版本 | 无 |
 | `kicad_search_symbols` | 在本机 KiCad 符号库中检索可用的 `Library:Symbol` | `query`（必填）、`library`、`limit`（1–100，默认 15） |
-| `kicad_generate_schematic` | 由设计 JSON 生成真实的 `.kicad_sch` + `.kicad_pro`，自动网格布局、网络标签/电源符号连线、为电源轨自动加 `PWR_FLAG`，默认跑 ERC | `design`（必填）、`output`（默认 `autoeda-out/schematic.kicad_sch`）、`verify`（默认 `true`） |
+| `kicad_generate_schematic` | 由设计 JSON 生成真实的 `.kicad_sch` + `.kicad_pro`，自动网格布局、网络标签/电源符号连线、为电源轨自动加 `PWR_FLAG`，默认跑 ERC；`progressive:true` 时发布 4 个完整快照并自动刷新 KiCad 窗口 | `design`（必填）、`output`（默认 `autoeda-out/schematic.kicad_sch`）、`verify`（默认 `true`）、`progressive`（默认 `false`）、`stage_delay_ms`（默认 `1000`，0–10000）、`refresh_kicad`（默认 `true`）、`open_kicad`（默认 `true`） |
 | `kicad_validate_schematic` | 对已有 `.kicad_sch` 跑 ERC 并导出电气网表，返回违规明细与解析后的网络（哪个脚落在哪个网络） | `schematic`（必填）、`severity`（`all`/`error`/`warning`） |
 | `kicad_export_schematic` | 导出评审/制造产物：`svg`、`svg_bw`、`pdf`、`netlist_xml`、`netlist_sexpr`、`bom`（CSV）、`erc`（JSON） | `schematic`（必填）、`output_dir`（默认 `autoeda-out/exports`）、`formats`（默认 `["svg","pdf","netlist_xml"]`） |
 
+渐进生成没有新增第 6 个工具，只是在 `kicad_generate_schematic` 上增加了 4 个可选参数：
+
+| 参数 | 类型 / 默认值 | 说明 |
+| --- | --- | --- |
+| `progressive` | boolean，`false` | `true` 启用四阶段快照、NDJSON 阶段事件和自动刷新；`false` 走经典单次生成 |
+| `stage_delay_ms` | integer，`1000` | 渐进模式每个快照发布后的停顿，CLI 限制 `0..10000` ms；为 0 时切换太快可能看不清 |
+| `refresh_kicad` | boolean，`true` | 渐进模式下每阶段是否驱动已打开目标文件的 `eeschema` 重新加载（仅 Windows 生效） |
+| `open_kicad` | boolean，`true` | `refresh_kicad:true` 且没有匹配窗口时，是否用第一阶段快照启动 `eeschema.exe` |
+
 工具的 `execute(args, exec)` 会把 `exec.signal` 透传给 Python 子进程（取消时 kill），并通过
-`ctx.workingDirectory.ensure(exec.agent, exec.signal)` 解析会话工作目录。
+`ctx.workingDirectory.ensure(exec.agent, exec.signal)` 解析会话工作目录。经典模式调用
+`runSidecar('generate', …)`；`progressive:true` 调用 `runSidecarEvents('generate_progressive', …)`
+增量解析 NDJSON，并把非终止事件收集为返回值的 `stage_log`。
+
+## 渐进生成与 KiCad 自动刷新
+
+`progressive: true`（CLI 对应 `generate_progressive`）时，设计引擎按 4 个阶段依次发布**完整、可重新
+解析**的 `.kicad_sch` 快照，并在 Windows 上让已打开该文件的 `eeschema.exe` 执行「放弃变更
+（Revert）」整图重载：
+
+| 阶段 | 已写入的内容 |
+| --- | --- |
+| 1 `design_loaded` | 空图纸、纸张尺寸、标题栏与最小 `.kicad_pro` |
+| 2 `symbols_placed` | 全部普通器件已按网格/给定坐标放置，尚未连线 |
+| 3 `nets_connected` | 网络标签、电源符号、短导线已生成 |
+| 4 `power_flags_added` | 每个电源轨的 `PWR_FLAG` 补齐，得到最终完整原理图 |
+
+- **不是逐导线动画**：窗口里看到的是 4 次整图快照切换，不是对 GUI 发送“放一个符号 / 画一根线”的
+  逐图元命令；没有 `wire_added` 级别的事件。
+- 每阶段固定顺序：原子写盘 → 从磁盘重新解析校验 → 刷新 KiCad → 发送 `stage` 事件 → 停顿
+  `stage_delay_ms`。`kicad-cli` ERC 只在最后一个快照之后执行一次。
+- 返回值在经典 `generate` 字段之外增加：`stages`（4 个阶段事件）、`stage_log`（Node 侧收集的 NDJSON
+  时间线）、`refresh_summary`（`attempts` / `refreshed_count` / `failed_count` / `status_counts` /
+  `timeline`）、`progress_log`、`stage_delay_ms`、`elapsed_ms`。
+- 与 stdout 相同的完整事件流同时逐行写入 `<输出文件名>.progress.jsonl`。
+- Windows 自动刷新：按规范化**完整路径**精确匹配 `eeschema.exe` 窗口，按本地化**文字标签**找
+  「放弃变更 / Revert」菜单与确认按钮。标题带 `*`（未保存修改）→ `skipped_dirty`；已有模态框 →
+  `blocked_modal`；多个匹配窗口 → `ambiguous`；标签不认识 → `failed`（不按数字 ID 盲点）。刷新失败
+  不删除已原子发布的快照，也不阻断后续阶段与最终 ERC。
+- `refresh_kicad: false` 时只写快照与事件、不碰 GUI；`open_kicad: true` 且无匹配窗口时，阶段 1 用
+  `eeschema.exe` 打开首个快照（`opened`），阶段 2–4 再 `refreshed`。
+- 经典模式（`progressive` 省略或 `false`）保持原行为：单次写入最终文件，不启动、不刷新 KiCad GUI。
+
+全部刷新状态、NDJSON 样例、安全策略与真实 8051 四阶段演示记录见
+[`../docs/progressive-generation-and-auto-refresh.md`](../docs/progressive-generation-and-auto-refresh.md)。
 
 ## 设计文档 JSON
 
@@ -160,21 +209,36 @@ $env:PYTHONPATH = $py
 '{}' | python -m autoeda doctor
 ```
 
-协议：每个 action 从 **stdin 读 1 个 JSON 对象**，向 **stdout 写恰好 1 个 JSON 对象**；成功退出码 0，
-失败退出码 1。
+协议：除 `generate_progressive` 外，每个 action 从 **stdin 读 1 个 JSON 对象**，向 **stdout 写恰好 1 个
+JSON 对象**；成功退出码 0，失败退出码 1。`generate_progressive` 是唯一的流式 action：stdout 逐行输出
+NDJSON（`phase` / `stage` / `completed` / `error`），终止行之后以退出码 0 或 1 结束。
 
 ```jsonc
-// 成功
+// 成功（经典 action）
 { "ok": true, "result": { /* action 相关 */ } }
-// 失败
+// 失败（经典 action）
 { "ok": false, "error": { "type": "design_error", "message": "…" } }
 ```
+
+`generate_progressive` 的 NDJSON 事件（每行一个 JSON 对象）：
+
+```jsonc
+{"ok":true,"event":"phase","phase":"generation_started","schematic":"autoeda-out/8051_min_system.kicad_sch","stage_delay_ms":2500,"refresh_kicad":true,"open_kicad":true}
+{"ok":true,"event":"stage","stage":{"name":"design_loaded","index":1,"total":4,"file_size":768,"counts":{"symbols":0,"power_symbols":0,"wires":0,"labels":0},"refresh":{"status":"refreshed","refreshed":true}}}
+{"ok":true,"event":"phase","phase":"erc_started"}
+{"ok":true,"event":"phase","phase":"erc_completed","passed":true,"counts":{"error":0,"warning":0,"exclusion":0,"total":0}}
+{"ok":true,"event":"completed","result":{"schematic":"autoeda-out/8051_min_system.kicad_sch","stages":["…"],"refresh_summary":{"refreshed_count":4},"progress_log":"autoeda-out/8051_min_system.progress.jsonl"}}
+// 出错时：{"ok":false,"event":"error","error":{"type":"design_error","message":"…"}}
+```
+
+同一份事件流也会写入输出文件旁的 `<输出文件名>.progress.jsonl`。
 
 | action | 请求字段 | 说明 |
 | --- | --- | --- |
 | `doctor` | — | 工具链自检 |
 | `search_symbols` | `query`, `library?`, `limit?` | 检索符号 |
-| `generate` | `design`, `workdir?`, `output?`, `verify?` | 生成原理图（+ ERC） |
+| `generate` | `design`, `workdir?`, `output?`, `verify?` | 生成原理图（+ ERC），单 JSON 响应 |
+| `generate_progressive` | `design`, `workdir?`, `output?`, `verify?`, `stage_delay_ms?`, `refresh_kicad?`, `open_kicad?` | 四阶段快照 + KiCad 自动刷新，NDJSON 事件流 |
 | `validate` | `schematic`, `workdir?`, `severity?` | ERC + 网表 |
 | `export` | `schematic`, `workdir?`, `output_dir?`, `formats?` | 导出产物 |
 
@@ -186,6 +250,9 @@ $env:PYTHONPATH = $py
 `components`（位号/`lib_id`/值/封装/坐标）、`placements`（`placed_by`: `given` 或 `grid`）、`nets`、
 `power_flags`、`counts`、`power_nets`，以及 `erc`、`erc_passed`（或 `erc_skipped`）。
 
+`generate_progressive` 的 `completed` 结果在此基础上增加 `stages`、`refresh_summary`、`progress_log`、
+`stage_delay_ms`、`elapsed_ms`。
+
 `validate` 返回：`passed`、`erc`（`counts`、`by_type`、`violations`…）、`netlist`（`components` 与
 `nets: [{name, nodes: ["R1.1", …]}]`）。
 
@@ -194,13 +261,20 @@ $env:PYTHONPATH = $py
 
 ## 已验证的事实（本机 Windows 11）
 
-- Python 侧：`python -m pytest dsh-autoeda/tests/test_autoeda.py -q` → **26 passed**。覆盖设计校验、
+- Python 侧：`python -m pytest dsh-autoeda/tests/test_autoeda.py -q` → **46 passed**。覆盖设计校验、
   生成、KiCad 10.0.5 ERC（`+3V3` / `GND` / `LED_A` 零 error 零 warning）、网表核对
   （`+3V3: J1.1,R1.1`；`/LED_A: D1.2,R1.2`；`GND: D1.1,J1.2`）、SVG/PDF/XML 网表/BOM 导出、
-  CLI 成功与错误协议、路径穿越拒绝、自动换大图纸/显式 A4 溢出报错。
-- Node 侧：`node --test tests/plugin.test.mjs` → **7 passed**。覆盖 Cordis 导出形状、5 个工具的
+  CLI 成功与错误协议、路径穿越拒绝、自动换大图纸/显式 A4 溢出报错，以及渐进模式的阶段顺序与统计、
+  每阶段磁盘文件可重新解析、NDJSON 与进度日志、ERC 在最终快照之后执行、刷新回调失败不阻断生成、
+  精确命令行路径匹配与「不认识菜单/按钮标签时不点击」的安全断言。
+- Node 侧：`node --test tests/plugin.test.mjs` → **11 passed**。覆盖 Cordis 导出形状、5 个工具的
   DSH 兼容 JSON Schema、经注册工具走通 search → generate → validate → export、非法路径/非法符号/
-  非法引脚报错。
+  非法引脚报错，以及 `runSidecarEvents` 的 NDJSON 分片解析/错误/取消、`progressive:true` 经注册
+  工具返回 `stage_log`、经典模式结构保持兼容。
+- 真实 KiCad 10.0.5 渐进演示（8051 最小系统，`stage_delay_ms=2500`）：`eeschema.exe` PID `1564`、
+  HWND `1643982`；4 个阶段全部 `refreshed`（`refreshed_count=4`、`failed_count=0`），最终
+  `kicad-cli` ERC `0 error / 0 warning`，`elapsed_ms=38175.3`。四阶段真实窗口截图拼版见
+  `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）。
 - 真实 DSH 0.4.0-rc.1 + 便携版 Node 24.24.0（临时 `DSH_HOME`）：
   - `dsh plugin --profile demo add ./dsh-autoeda` 成功，profile 的 `dsh.profile.bundles` 追加了
     `@auto/dsh-autoeda`；
@@ -220,10 +294,15 @@ $env:PYTHONPATH = $py
   仿真、元件选型/采购与成本优化。
 - 不会自己"发明"符号：`lib_id` 必须存在于本机 KiCad 符号库。
 - 布局是规则化的网格摆放（非人工审美的排版）；大规模电路建议分块或多张图。
+- 渐进模式是 **4 个粗粒度整图快照**，不是逐图元/逐导线动画，也没有 `wire_added` 级别事件或 DSH Web
+  画布回放。
+- KiCad 没有原生热重载：自动刷新依赖 Windows 上对 `eeschema.exe` 的「放弃变更 / Revert」窗口消息与
+  本地化菜单/按钮标签；非 Windows 平台请用 `refresh_kicad:false`。窗口有未保存修改、模态框、多窗口
+  歧义或标签不认识时安全跳过，不强制刷新。
 - `svg_to_png`（上游辅助函数）需要 `inkscape` / `rsvg-convert` / `magick` / `resvg` 之一；本机未安装，
   所以预览走 PDF 渲染，不影响插件与 CLI 功能。
 - 未用真实 LLM 凭据跑"模型自动调用本插件"的完整会话（需要凭据，本仓库不包含也不读取）；已验证的
-  是插件加载、工具注册与工具执行链路。
+  是插件加载、工具注册、工具执行链路，以及真实 `eeschema.exe` 窗口上的四阶段刷新。
 
 ## 测试
 
@@ -241,6 +320,7 @@ node --test tests/plugin.test.mjs
 `python/autoeda/` 中 `sexpr.py`、`geometry.py`、`symbols.py`、`routing.py`、`simmodels.py`、
 `schematic.py`、`kicad_cli.py`、`netlist.py` 复用自 MIT 许可的
 [LuYanFCP/dsh-kicad](https://github.com/LuYanFCP/dsh-kicad)（commit
-`e0f1d21a5de694eed1a9571f6440692543dc5970`）；`kicad_cli.py` 做了少量改动。详见
+`e0f1d21a5de694eed1a9571f6440692543dc5970`）；`kicad_cli.py` 做了少量改动。`kicad_gui.py`、`design.py`
+的渐进阶段扩展与 `cli.py` 的 NDJSON 事件流为本仓库新增。详见
 `THIRD_PARTY_NOTICES.md` 与 `LICENSE`。DeepSeek Harness（MIT）与 KiCad（GPL-3.0-or-later）以
 git 子模块形式引用，本包不复制它们的源码；运行期调用本机安装的 `kicad-cli` 与符号库。

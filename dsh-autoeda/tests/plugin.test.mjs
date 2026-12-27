@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { apply, createTools, runSidecar, AutoedaError, name, inject } from '../lib/index.js'
+import { apply, createTools, runSidecar, runSidecarEvents, AutoedaError, name, inject } from '../lib/index.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -122,6 +122,100 @@ test('runSidecar: a pre-aborted signal rejects with AbortError without spawning'
     assert.equal(error.name, 'AbortError')
     return true
   })
+})
+
+test('runSidecarEvents: streams NDJSON stage events and resolves with the completed result', async t => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'autoeda-progress-'))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const seen = []
+  const result = await runSidecarEvents('generate_progressive', {
+    workdir: tmp, design: EXAMPLE, output: 'out/led_progressive.kicad_sch',
+    verify: false, stage_delay_ms: 0, refresh_kicad: false, open_kicad: false,
+  }, { onEvent: event => seen.push(event) })
+
+  assert.deepEqual(result.stages.map(stage => stage.name),
+    ['design_loaded', 'symbols_placed', 'nets_connected', 'power_flags_added'])
+  assert.deepEqual(result.stages.map(stage => stage.index), [1, 2, 3, 4])
+  assert.ok(result.stages.every(stage => stage.total === 4))
+  assert.equal(result.stages[0].counts.symbols, 0)
+  assert.equal(result.stages[1].counts.symbols, 3)
+  assert.equal(result.stages[1].counts.labels, 0)
+  assert.equal(result.stages[2].counts.labels, 2)
+  // 4 rail symbols (+3V3 x2, GND x2), 2 PWR_FLAGs and 2 rail symbols on the flags' own pins
+  assert.equal(result.stages[3].counts.power_symbols, 8)
+  assert.ok(result.stages.every(stage => stage.refresh.status === 'disabled' && stage.refresh.refreshed === false))
+  assert.ok(seen.some(event => event.event === 'phase' && event.phase === 'generation_started'))
+  assert.ok(seen.some(event => event.event === 'phase' && event.phase === 'verification_disabled'))
+  assert.equal(result.stage_log.length, seen.length)
+  assert.equal(result.stage_log.filter(event => event.event === 'stage').length, 4)
+  assert.equal(result.refresh_summary.requested, false)
+  assert.equal(result.refresh_summary.status_counts.disabled, 4)
+  assert.equal(result.progress_log, 'out/led_progressive.progress.jsonl')
+  assert.ok(existsSync(path.join(tmp, 'out', 'led_progressive.kicad_sch')))
+  const logLines = readFileSync(path.join(tmp, 'out', 'led_progressive.progress.jsonl'), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(logLines.filter(line => line.event === 'stage').length, 4)
+  assert.equal(logLines.at(-1).event, 'completed')
+  assert.deepEqual(logLines.at(-1).result.stages.map(stage => stage.name),
+    ['design_loaded', 'symbols_placed', 'nets_connected', 'power_flags_added'])
+})
+
+test('runSidecarEvents: sidecar errors reject with the structured AutoedaError', async t => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'autoeda-progress-'))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const bad = structuredClone(EXAMPLE)
+  bad.components = []
+  await assert.rejects(runSidecarEvents('generate_progressive', {
+    workdir: tmp, design: bad, output: 'out/bad.kicad_sch',
+    verify: false, stage_delay_ms: 0, refresh_kicad: false, open_kicad: false,
+  }), error => {
+    assert.ok(error instanceof AutoedaError)
+    assert.equal(error.kind, 'design_error')
+    assert.match(error.message, /at least one component/)
+    return true
+  })
+  const logFile = path.join(tmp, 'out', 'bad.progress.jsonl')
+  assert.ok(existsSync(logFile))
+  const lines = readFileSync(logFile, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(lines.at(-1).event, 'error')
+  assert.equal(lines.at(-1).error.type, 'design_error')
+})
+
+test('runSidecarEvents: a pre-aborted signal rejects with AbortError without spawning', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(runSidecarEvents('generate_progressive', {}, { signal: controller.signal }), error => {
+    assert.equal(error.name, 'AbortError')
+    return true
+  })
+})
+
+test('kicad_generate_schematic: progressive:true returns the stage timeline through the registered tool', async t => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'autoeda-plugin-'))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const { ctx, registered } = makeCtx(tmp)
+  apply(ctx)
+  const generate = registered.find(tool => tool.name === 'kicad_generate_schematic')
+  for (const key of ['progressive', 'stage_delay_ms', 'refresh_kicad', 'open_kicad']) {
+    assert.ok(key in generate.parameters.properties, `kicad_generate_schematic should expose "${key}"`)
+  }
+  const result = await generate.execute({
+    design: EXAMPLE, output: 'out/led_tool_progressive.kicad_sch', progressive: true,
+    stage_delay_ms: 0, refresh_kicad: false, verify: false,
+  }, agentExec())
+  assert.equal(result.schematic, 'out/led_tool_progressive.kicad_sch')
+  assert.equal(result.project, 'out/led_tool_progressive.kicad_pro')
+  assert.equal(result.stages.length, 4)
+  assert.equal(result.stage_log.filter(event => event.event === 'stage').length, 4)
+  assert.equal(result.refresh_summary.requested, false)
+  assert.equal(result.refresh_summary.final_status, 'disabled')
+  assert.ok(existsSync(path.join(tmp, 'out', 'led_tool_progressive.kicad_sch')))
+  assert.ok(existsSync(path.join(tmp, 'out', 'led_tool_progressive.progress.jsonl')))
+  // classic mode still returns a flat single-write result without the stage timeline
+  const classic = await generate.execute({ design: EXAMPLE, output: 'out/led_classic.kicad_sch', verify: false }, agentExec())
+  assert.equal(classic.stages, undefined)
+  assert.equal(classic.stage_log, undefined)
+  assert.equal(classic.schematic, 'out/led_classic.kicad_sch')
 })
 
 test('end-to-end through the registered tools: search -> generate -> validate -> export', async t => {

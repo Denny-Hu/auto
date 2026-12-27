@@ -33,7 +33,8 @@ import json
 import math
 import os
 import re
-from typing import Any
+import time
+from typing import Any, Callable
 
 from .schematic import PAPER_SIZES, Schematic, SchematicError, new_schematic_text
 from .symbols import LibraryError, SymbolLibraries
@@ -285,14 +286,48 @@ def _power_symbol_names(libraries: SymbolLibraries) -> set[str]:
 
 
 # ---- generation ------------------------------------------------------------------------
+_STAGE_TOTAL = 4
+
+
+def _stage_timestamp() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _write_project_file(project_path: str) -> None:
+    if os.path.isfile(project_path):
+        return
+    with open(project_path, "w", encoding="utf-8") as fh:
+        json.dump({"meta": {"filename": os.path.basename(project_path), "version": 3}}, fh, indent=2)
+        fh.write("\n")
+
+
 def generate_schematic(design: Any, output_path: str, *, workdir: str | None = None,
-                       libraries: SymbolLibraries | None = None) -> dict[str, Any]:
+                       libraries: SymbolLibraries | None = None,
+                       on_stage: Callable[[dict[str, Any]], None] | None = None,
+                       save_stages: bool = False, stage_delay_ms: int = 0,
+                       refresh_callback: Callable[[str], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Create ``output_path`` (a ``.kicad_sch`` file plus its ``.kicad_pro``) from ``design``.
 
-    Returns a JSON-serialisable report describing the generated project.  The
-    function never runs ERC itself; callers (CLI / DSH tool) verify with
+    By default the schematic is saved once at the end.  When progressive output is
+    requested (``save_stages``, ``on_stage`` or ``refresh_callback``), four complete,
+    re-parseable snapshots are atomically written: ``design_loaded``,
+    ``symbols_placed``, ``nets_connected`` and ``power_flags_added``.  Each stage
+    invokes ``refresh_callback`` (if supplied), emits a structured stage event and
+    may pause for ``stage_delay_ms`` so an attached KiCad window stays visibly on
+    that snapshot before the next one is written.
+
+    The function never runs ERC itself; callers (CLI / DSH tool) verify with
     ``KiCadCli.erc`` afterwards.
     """
+    if isinstance(stage_delay_ms, bool) or not isinstance(stage_delay_ms, int):
+        raise DesignError("stage_delay_ms must be an integer")
+    if stage_delay_ms < 0 or stage_delay_ms > 60_000:
+        raise DesignError("stage_delay_ms must be between 0 and 60000")
+    if refresh_callback is not None and not callable(refresh_callback):
+        raise DesignError("refresh_callback must be callable")
+    if on_stage is not None and not callable(on_stage):
+        raise DesignError("on_stage must be callable")
+
     spec = normalize_design(design)
     output_path = os.path.abspath(output_path)
     directory = os.path.dirname(output_path)
@@ -370,6 +405,65 @@ def generate_schematic(design: Any, output_path: str, *, workdir: str | None = N
     except SchematicError as exc:  # pragma: no cover - defensive
         raise DesignError(f"could not set page/title block: {exc}") from exc
 
+    project_path = os.path.splitext(output_path)[0] + ".kicad_pro"
+    progressive = bool(save_stages or on_stage is not None or refresh_callback is not None)
+    stages: list[dict[str, Any]] = []
+    last_saved = output_path
+    last_summary: dict[str, Any] | None = None
+    started = time.monotonic()
+
+    def rel(p: str) -> str:
+        if not workdir:
+            return p
+        return os.path.relpath(p, os.path.abspath(workdir)).replace("\\", "/")
+
+    def persist_stage(name: str, index: int) -> None:
+        """Atomically publish a complete snapshot and notify observers."""
+        nonlocal last_saved, last_summary
+        if not progressive and index != _STAGE_TOTAL:
+            return  # classic mode: keep every intermediate state in memory, save once at the end
+        saved_path = sch.save()
+        _write_project_file(project_path)
+        # Re-parse from disk: a stage only counts as published when KiCad's format is valid.
+        published = Schematic(saved_path, libraries=libs)
+        summary = published.summary(include_components=True, include_wiring=False)
+        last_saved = saved_path
+        last_summary = summary
+        if not progressive:
+            return
+        refresh: dict[str, Any]
+        if refresh_callback is None:
+            refresh = {"status": "disabled", "refreshed": False, "message": "KiCad GUI refresh was not requested for this run"}
+        else:
+            try:
+                refresh = refresh_callback(saved_path)
+                if not isinstance(refresh, dict):
+                    refresh = {"status": "failed", "refreshed": False, "message": "refresh callback returned a non-object result"}
+            except Exception as exc:  # A GUI failure must not invalidate an already published schematic.
+                refresh = {"status": "failed", "refreshed": False, "message": f"refresh callback raised: {exc}"}
+        event = {
+            "event": "stage",
+            "name": name,
+            "index": index,
+            "total": _STAGE_TOTAL,
+            "schematic": rel(saved_path),
+            "file_size": os.path.getsize(saved_path),
+            "counts": summary["counts"],
+            "power_nets": list(summary.get("power_nets", [])),
+            "refresh": refresh,
+            "elapsed_ms": round((time.monotonic() - started) * 1000.0, 1),
+            "timestamp": _stage_timestamp(),
+        }
+        stages.append(event)
+        if on_stage is not None:
+            on_stage(event)
+        if stage_delay_ms:
+            time.sleep(stage_delay_ms / 1000.0)
+
+    # Snapshot 1: empty sheet with title block and page settings.
+    persist_stage("design_loaded", 1)
+
+    # Snapshot 2: all schematic symbols placed on the grid (no net labels yet).
     for comp, place in zip(components, placements):
         try:
             added = sch.add_symbol(
@@ -385,6 +479,7 @@ def generate_schematic(design: Any, output_path: str, *, workdir: str | None = N
         place["reference"] = added["reference"]
         place["value"] = added["value"]
         place["at"] = added["at"]
+    persist_stage("symbols_placed", 2)
 
     # 4. Wire every declared connection to its net.
     connected: dict[str, list[str]] = {}
@@ -405,6 +500,7 @@ def generate_schematic(design: Any, output_path: str, *, workdir: str | None = N
             if entry not in done:
                 done.append(entry)
         connected[name] = done
+    persist_stage("nets_connected", 3)
 
     # 5. One PWR_FLAG per power rail so ERC sees a driver for externally supplied power.
     flags: list[dict[str, str]] = []
@@ -425,23 +521,16 @@ def generate_schematic(design: Any, output_path: str, *, workdir: str | None = N
                 raise DesignError(f"could not add PWR_FLAG for power net '{lib_id}': {exc}") from exc
             flags.append({"reference": flag["reference"], "net": lib_id.split(":", 1)[1] if lib_id.startswith("power:") else lib_id})
 
-    # 6. Save the schematic and a minimal project file so KiCad opens the folder as a project.
-    saved = sch.save()
-    project_path = os.path.splitext(saved)[0] + ".kicad_pro"
-    if not os.path.isfile(project_path):
-        with open(project_path, "w", encoding="utf-8") as fh:
-            json.dump({"meta": {"filename": os.path.basename(project_path), "version": 3}}, fh, indent=2)
-            fh.write("\n")
+    # Snapshot 4: final complete schematic (including PWR_FLAGs and project file).
+    # In non-progressive mode this is the only snapshot written to disk.
+    persist_stage("power_flags_added", 4)
+    assert last_summary is not None
+    summary = last_summary
 
-    def rel(p: str) -> str:
-        if not workdir:
-            return p
-        return os.path.relpath(p, os.path.abspath(workdir)).replace("\\", "/")
-    summary = sch.summary(include_components=True, include_wiring=False)
-    return {
-        "schematic": rel(saved),
+    result: dict[str, Any] = {
+        "schematic": rel(last_saved),
         "project": rel(project_path),
-        "absolute_schematic": saved,
+        "absolute_schematic": last_saved,
         "paper": paper,
         "title": spec["title"],
         "components": [
@@ -455,3 +544,7 @@ def generate_schematic(design: Any, output_path: str, *, workdir: str | None = N
         "counts": summary["counts"],
         "power_nets": summary["power_nets"],
     }
+    if progressive:
+        result["stages"] = stages
+        result["stage_delay_ms"] = stage_delay_ms
+    return result
