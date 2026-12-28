@@ -19,3 +19,11 @@ _Avoid_: 3D 预览器, 渲染器
 **阶段快照 (Stage snapshot)**:
 渐进生成中发布的每一份完整且合法的 `.kicad_sch`。
 _Avoid_: 中间状态, 动画帧, 草稿
+
+**封装包 (PKG)**:
+从 **PCB** 走向制造所需的封装与贴装资料：footprint 分配、BOM（含 DNP/变体）、CPL 贴片坐标；不含采购、结构外壳与 3D 装配。
+_Avoid_: 物料包, 生产包
+
+**设计 JSON (Design JSON)**:
+AI 新建设计时输入的结构化描述（components / nets），由 **引擎** 展开成 KiCad 原生文件。
+_Avoid_: 原理图文件, 输入文件

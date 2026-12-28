@@ -11,5 +11,6 @@
 ## Consequences
 
 - KiCad 的 wxWidgets 界面不进入浏览器；工作台 UI 另建（见 ADR 0002）。
-- WASM 产物是 KiCad 的衍生作品，继承 GPLv3。
+- WASM 产物是 KiCad 的衍生作品，继承 GPLv3；项目接受 WASM 产物、构建脚本与补丁按 GPLv3 发布。
+- 所有 EDA 计算在浏览器内完成；DSH 的 Node host 只做会话、编排、模型代理与导出落盘。
 - 构建链新增 Emscripten 工具链，KiCad 子模块固定在 10.0.5。
