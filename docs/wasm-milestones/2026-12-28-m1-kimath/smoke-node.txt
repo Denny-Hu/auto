@@ -1,0 +1,9 @@
+$ node kicad-wasm/build/smoke-node.mjs
+wasm : kicad-wasm 0.2.0 / M1 sexpr+kimath (KiCad 10.0.5, Emscripten 7.0.5)
+input: C:\Users\user1\orca\projects\auto\kicad-wasm\samples\8051_min_system.kicad_sch (117944 chars)
+stats: {"ok":true,"root":"kicad_sch","nodes":15893,"lists":5108,"symbols":6501,"strings":1294,"integers":809,"doubles":2181,"maxDepth":9}
+dump : 132387 chars | (kicad_sch (version 20260101) (generator "eeschema") (generator_version "10.0") (uui ...
+reparse: {"ok":true,"root":"kicad_sch","nodes":15893,"lists":5108,"symbols":6501,"strings":1294,"integers":809,"doubles":2181,"maxDepth":9}
+roundtrip: PASS
+elapsed: 19.1 ms
+[exit 0]

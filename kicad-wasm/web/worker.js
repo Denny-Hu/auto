@@ -1,7 +1,7 @@
-// kicad-wasm M0 web worker.
+// kicad-wasm M1 web worker (KiCad sexpr + kimath geometry).
 //
 // Classic worker: pulls in dist/kicad_wasm.js (Emscripten MODULARIZE factory) and
-// exposes the first slice of the JSON command bus: { id, cmd, ...payload }.
+// exposes the JSON command bus: { id, cmd, ...payload }.
 
 let modulePromise = null;
 
@@ -22,6 +22,50 @@ const handlers = {
     return { pong: true, version: mod.ccall('kw_wasm_version', 'string', [], []) };
   },
 
+  'geometry.selftest'(mod) {
+    return JSON.parse(mod.ccall('kw_geometry_selftest_json', 'string', [], []));
+  },
+
+  'geometry.segIntersect'(mod, msg) {
+    const keys = ['ax', 'ay', 'bx', 'by', 'cx', 'cy', 'dx', 'dy'];
+    const args = keys.map((key) => Number(msg[key]) | 0);
+    return JSON.parse(mod.ccall(
+      'kw_geometry_seg_intersect_json',
+      'string',
+      ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
+      args,
+    ));
+  },
+
+  'geometry.segDistance'(mod, msg) {
+    const keys = ['ax', 'ay', 'bx', 'by', 'cx', 'cy', 'dx', 'dy'];
+    const args = keys.map((key) => Number(msg[key]) | 0);
+    return JSON.parse(mod.ccall(
+      'kw_geometry_seg_distance_json',
+      'string',
+      ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
+      args,
+    ));
+  },
+
+  'geometry.rotate'(mod, msg) {
+    return JSON.parse(mod.ccall(
+      'kw_geometry_rotate_json',
+      'string',
+      ['number', 'number', 'number'],
+      [Number(msg.x) | 0, Number(msg.y) | 0, Number(msg.degrees)],
+    ));
+  },
+
+  'geometry.arcCenter'(mod, msg) {
+    return JSON.parse(mod.ccall(
+      'kw_geometry_arc_center_json',
+      'string',
+      ['number', 'number', 'number', 'number', 'number', 'number'],
+      [Number(msg.sx) | 0, Number(msg.sy) | 0, Number(msg.mx) | 0, Number(msg.my) | 0,
+       Number(msg.ex) | 0, Number(msg.ey) | 0],
+    ));
+  },
   'sexpr.parse'(mod, msg) {
     const handle = mod.ccall('kw_sexpr_parse', 'number', ['string'], [msg.text]);
 

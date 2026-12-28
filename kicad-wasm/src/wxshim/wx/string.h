@@ -22,7 +22,30 @@ public:
     wxString( const std::string& aText, size_t aLen ) : m_str( aText, 0, aLen ) {}
     wxString( char aChar ) : m_str( 1, aChar ) {}
 
+    static wxString FromAscii( const char* aText ) { return wxString( aText ); }
     static wxString FromUTF8( const char* aText ) { return wxString( aText ); }
+
+    // Headless formatting used by KiCad diagnostics. wxString arguments are lowered to
+    // their UTF-8 c_str(); all other arguments pass through to snprintf.
+    template <typename T>
+    static const T& formatArg( const T& aValue ) { return aValue; }
+    static const char* formatArg( const wxString& aValue ) { return aValue.c_str(); }
+
+    static wxString Format( const char* aFormat )
+    {
+        return wxString( aFormat ? aFormat : "" );
+    }
+
+    template <typename... Args>
+    static wxString Format( const char* aFormat, const Args&... aArgs )
+    {
+        if( !aFormat )
+            return wxString();
+
+        char buffer[1024];
+        std::snprintf( buffer, sizeof( buffer ), aFormat, formatArg( aArgs )... );
+        return wxString( buffer );
+    }
     static wxString FromUTF8( const std::string& aText ) { return wxString( aText ); }
     static wxString From8BitData( const char* aText ) { return wxString( aText ); }
     static wxString From8BitData( const char* aText, size_t aLen )

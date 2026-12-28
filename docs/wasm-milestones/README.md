@@ -6,6 +6,7 @@
 | 日期 | 里程碑 | 结果 | 记录 |
 | --- | --- | --- | --- |
 | 2026-12-28 | M0：`libs/sexpr` 在 WASM 中解析并往返 8051 `.kicad_sch` | PASS | [2026-12-28-m0-sexpr](2026-12-28-m0-sexpr/README.md) |
+| 2026-12-28 | M1：`libs/kimath` 几何内核在 WASM 中运行 + 浏览器可拖拽诊断 | PASS | [2026-12-28-m1-kimath](2026-12-28-m1-kimath/README.md) |
 
 ## 复现入口
 

@@ -26,18 +26,26 @@ endif()
 set( KICAD_WASM_DIST "${CMAKE_CURRENT_SOURCE_DIR}/dist" )
 set( CMAKE_RUNTIME_OUTPUT_DIRECTORY "${KICAD_WASM_DIST}" )
 
-# M0: KiCad libs/sexpr S-expression parser -> kicad_wasm.js + kicad_wasm.wasm.
-# The upstream sexpr sources are compiled unchanged; wx dependencies are provided
-# by src/wxshim (UTF-8 std::string-backed wxString and minimal file/debug types).
+# M1: KiCad libs/sexpr + selected libs/kimath geometry -> kicad_wasm.js + kicad_wasm.wasm.
+# Upstream sources are compiled unchanged; wx dependencies are provided by src/wxshim
+# (UTF-8 std::string-backed wxString, no-op logging, minimal file/debug types).
 add_executable( kicad_wasm
     "${KICAD_SOURCE}/libs/sexpr/sexpr.cpp"
     "${KICAD_SOURCE}/libs/sexpr/sexpr_parser.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/math/vector2.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/math/util.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/geometry/eda_angle.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/geometry/seg.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/geometry/line.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/trigo.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/api/sexpr_api.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/api/geometry_api.cpp"
 )
 
 target_include_directories( kicad_wasm PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/wxshim"
     "${KICAD_SOURCE}/libs/sexpr/include"
+    "${KICAD_SOURCE}/libs/kimath/include"
     "${KICAD_SOURCE}/include"
     "${KICAD_SOURCE}/thirdparty/fmt/include"
 )
@@ -61,6 +69,6 @@ target_link_options( kicad_wasm PRIVATE
     -sENVIRONMENT=web,worker,node
     -sALLOW_MEMORY_GROWTH=1
     -sSTACK_SIZE=1048576
-    -sEXPORTED_FUNCTIONS=_kw_wasm_version,_kw_sexpr_parse,_kw_sexpr_stats_json,_kw_sexpr_dump,_kw_sexpr_release,_kw_sexpr_last_error,_malloc,_free
+    -sEXPORTED_FUNCTIONS=_kw_wasm_version,_kw_sexpr_parse,_kw_sexpr_stats_json,_kw_sexpr_dump,_kw_sexpr_release,_kw_sexpr_last_error,_kw_geometry_selftest_json,_kw_geometry_seg_intersect_json,_kw_geometry_seg_distance_json,_kw_geometry_rotate_json,_kw_geometry_arc_center_json,_malloc,_free
     -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8,HEAPU8
 )

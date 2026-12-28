@@ -8,7 +8,7 @@
 #endif
 
 #ifndef wxASSERT_MSG
-#define wxASSERT_MSG( cond, msg ) assert( cond )
+#define wxASSERT_MSG( cond, msg ) ( (void) (msg), assert( cond ) )
 #endif
 
 #ifndef wxFAIL
@@ -16,7 +16,7 @@
 #endif
 
 #ifndef wxFAIL_MSG
-#define wxFAIL_MSG( msg ) assert( false && ( msg ) )
+#define wxFAIL_MSG( msg ) ( (void) (msg), assert( false ) )
 #endif
 
 #ifndef wxCHECK

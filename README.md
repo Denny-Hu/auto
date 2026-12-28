@@ -23,11 +23,11 @@
 | DeepSeek Harness | `deepseek-harness/`（git 子模块） | `dsh-v0.4.0-rc.1`，`a27af8b2726eccfcbdbffc1c79b5100248bb81bc` |
 | KiCad 源码镜像 | `kicad-source/`（git 子模块） | `10.0.5`，`18fb9289ff0efdca53c0352ed81a0973f0a6b58c` |
 | DSH × KiCad 插件 | `dsh-autoeda/` | `@auto/dsh-autoeda` 0.1.0 |
-| WASM 引擎（进行中） | `kicad-wasm/` | 0.1.0 / M0（KiCad `libs/sexpr`） |
+| WASM 引擎（进行中） | `kicad-wasm/` | 0.2.0 / M1（KiCad `libs/sexpr` + `libs/kimath`） |
 
 两个上游都以子模块引用，不改写其源码。现有 `dsh-autoeda` 插件运行期调用本机已安装的 `kicad-cli`
 和 KiCad 符号库；新的 `kicad-wasm/` 则用 Emscripten 把选定的 KiCad C++ 源文件编译为浏览器 WASM
-（当前 M0：`libs/sexpr`），并用 headless `wxshim` 替代 wx GUI。
+（当前 M1：`libs/sexpr` + `libs/kimath`），并用 headless `wxshim` 替代 wx GUI。
 
 ## 目录
 
@@ -36,7 +36,7 @@ auto/
 ├─ deepseek-harness/   # DeepSeek Harness 上游源码（子模块）
 ├─ kicad-source/       # KiCad 10.0.5 源码镜像（子模块）
 ├─ dsh-autoeda/        # 原生 DSH 插件 + Python 硬件引擎 + 测试 + 详细文档
-├─ kicad-wasm/         # KiCad C++ 逻辑层 → Emscripten WASM 引擎（M0）
+├─ kicad-wasm/         # KiCad C++ 逻辑层 → Emscripten WASM 引擎（M1）
 ├─ docs/               # 生成链路、渐进生成、ADR、WASM 里程碑与时间流
 ├─ .gitmodules
 ├─ .gitignore
@@ -58,7 +58,13 @@ auto/
 15,893 个节点），并用 KiCad 自己的 `SEXPR::AsString()` 做格式化再解析往返。Node 与真实无头 Chrome
 均 PASS；细节与原始输出见 [`docs/wasm-milestones/2026-12-28-m0-sexpr/`](docs/wasm-milestones/2026-12-28-m0-sexpr/README.md)。
 
-本机查看 M0：
+**M1 已实跑（2026-12-28）**：又把 `libs/kimath` 的 `VECTOR2`、`EDA_ANGLE`、`SEG`、`LINE`、
+`RotatePoint` / `CalcArcCenter` 等几何内核编进同一个 WASM（291,866 字节）。浏览器页面里用鼠标拖动两条线段，
+交点与距离由 Worker 里的 KiCad `SEG::Intersect` / `SEG::Distance` 实时计算；8/8 `kimath` 自测、Node 几何烟测与
+真实无头 Chrome 指针拖动全部 PASS，M0 解析器回归保持 PASS。细节见
+[`docs/wasm-milestones/2026-12-28-m1-kimath/`](docs/wasm-milestones/2026-12-28-m1-kimath/README.md)。
+
+本机查看 M1：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1
@@ -66,7 +72,7 @@ node kicad-wasm\build\serve.mjs 8765
 # 浏览器打开 http://localhost:8765/kicad-wasm/web/?auto=1
 ```
 
-M0 只是引擎地基（尚无原理图绘制、ERC/DRC、布线或导出 UI）；后续里程碑索引见
+M1 仍是引擎地基（尚无原理图绘制、ERC/DRC、布线或导出 UI）；后续里程碑索引见
 [`docs/wasm-milestones/`](docs/wasm-milestones/README.md)，构建细节见 [`kicad-wasm/README.md`](kicad-wasm/README.md)。
 
 ## 已接入的 5 个 DSH 工具

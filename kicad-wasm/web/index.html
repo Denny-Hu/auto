@@ -3,39 +3,150 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>kicad-wasm · M0 · KiCad S-expression 解析器（WASM）</title>
+  <title>kicad-wasm · M1 · KiCad 几何引擎（WASM）</title>
   <style>
-    :root { color-scheme: light dark; }
-    body { font: 14px/1.5 system-ui, "Segoe UI", sans-serif; margin: 2rem auto; max-width: 960px; padding: 0 1rem; }
-    h1 { font-size: 1.25rem; }
-    textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-    .row { display: flex; gap: .75rem; align-items: center; margin: .75rem 0; flex-wrap: wrap; }
-    pre { background: color-mix(in srgb, Canvas 92%, black); padding: 1rem; overflow: auto; max-height: 420px; }
-    .badge { padding: .1rem .6rem; border-radius: .5rem; background: #2b6; color: #fff; }
-    .badge.err { background: #c33; }
-    small { opacity: .7; }
+    :root {
+      color-scheme: dark;
+      --bg: #0b1017;
+      --panel: #121a24;
+      --panel-2: #172230;
+      --line: #263548;
+      --text: #e7eef7;
+      --muted: #8fa1b7;
+      --cyan: #54d5ff;
+      --green: #4fe09a;
+      --amber: #ffc857;
+      --red: #ff6b7a;
+      --violet: #b59cff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(1200px 520px at 15% -10%, rgba(84, 213, 255, .13), transparent 62%),
+        radial-gradient(900px 420px at 92% 5%, rgba(181, 156, 255, .11), transparent 58%),
+        var(--bg);
+      color: var(--text);
+      font: 14px/1.5 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .shell { max-width: 1320px; margin: 0 auto; padding: 26px 22px 44px; }
+    header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 20px; }
+    .eyebrow { margin: 0 0 7px; color: var(--cyan); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(22px, 3vw, 34px); letter-spacing: -.03em; }
+    h1 span { color: var(--muted); font-weight: 450; }
+    header p.lead { margin: 8px 0 0; max-width: 760px; color: var(--muted); }
+    .badge {
+      display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+      border: 1px solid rgba(79, 224, 154, .35); border-radius: 999px;
+      background: rgba(79, 224, 154, .10); color: #9ff0c4; padding: 7px 12px; font-size: 12px;
+    }
+    .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+    .badge.err { border-color: rgba(255, 107, 122, .45); background: rgba(255, 107, 122, .12); color: #ffabb5; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(320px, .85fr); gap: 16px; }
+    .panel {
+      border: 1px solid var(--line); border-radius: 15px; background: linear-gradient(180deg, rgba(23, 34, 48, .95), rgba(18, 26, 36, .95));
+      box-shadow: 0 18px 50px rgba(0, 0, 0, .22); overflow: hidden;
+    }
+    .geometry-panel { grid-row: span 2; }
+    .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 17px 18px 12px; }
+    h2 { margin: 0; font-size: 15px; }
+    .sub { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .metric { text-align: right; min-width: 76px; }
+    .metric strong { display: block; color: var(--cyan); font: 700 20px/1.15 ui-monospace, Consolas, monospace; }
+    .metric span { color: var(--muted); font-size: 11px; }
+    .canvas-stage { position: relative; height: 440px; margin: 0 12px; border: 1px solid var(--line); border-radius: 11px; background: #0d141d; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+    .canvas-hint { position: absolute; right: 10px; bottom: 8px; padding: 4px 8px; border-radius: 6px; background: rgba(11, 16, 23, .78); color: var(--muted); font-size: 11px; pointer-events: none; }
+    .geometry-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 12px 18px 17px; }
+    .meta-card { border: 1px solid var(--line); border-radius: 9px; background: rgba(11, 16, 23, .42); padding: 9px 11px; }
+    .meta-card span { display: block; color: var(--muted); font-size: 11px; }
+    .meta-card strong { display: block; margin-top: 2px; font: 600 13px/1.3 ui-monospace, Consolas, monospace; }
+    .tests-panel { padding: 17px 18px 14px; }
+    .test-list { display: grid; gap: 7px; margin-top: 13px; }
+    .test { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 7px 8px; border: 1px solid rgba(38, 53, 72, .75); border-radius: 8px; background: rgba(11, 16, 23, .32); }
+    .test .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(79, 224, 154, .55); }
+    .test.fail .dot { background: var(--red); box-shadow: 0 0 8px rgba(255, 107, 122, .55); }
+    .test-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.3 ui-monospace, Consolas, monospace; }
+    .test-state { color: #86e7b7; font-size: 11px; }
+    .test.fail .test-state { color: #ff9ca7; }
+    .parser-panel { padding: 17px 18px; }
+    .parser-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 9px; }
+    button {
+      border: 1px solid #38506a; border-radius: 8px; background: #1b2b3d; color: var(--text);
+      padding: 7px 11px; font: 600 12px/1.2 system-ui, sans-serif; cursor: pointer;
+    }
+    button:hover { border-color: var(--cyan); background: #20374d; }
+    button.primary { border-color: rgba(84, 213, 255, .55); background: rgba(84, 213, 255, .16); color: #bcefff; }
+    input[type="file"] { max-width: 200px; color: var(--muted); font-size: 12px; }
+    textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: #0c1219; color: #b9c7d8; padding: 9px; font: 11px/1.45 ui-monospace, Consolas, monospace; }
+    pre { margin: 10px 0 0; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #0b1118; color: #a9b9cb; padding: 10px; font: 11px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+    .legend { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 11px; padding: 0 18px 12px; }
+    .legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+      .geometry-panel { grid-row: auto; }
+      .canvas-stage { height: 390px; }
+    }
   </style>
 </head>
 <body>
-  <h1>kicad-wasm · M0 · KiCad 原生 S-expression 解析器运行在 WASM 中</h1>
-  <p>
-    这个阶段先用 KiCad 10.0.5 自己的 <code>libs/sexpr</code> 解析真实的 8051 最小系统
-    <code>.kicad_sch</code>。上游 C++ 源码不改动，wxBase 依赖由 <code>src/wxshim</code> 提供；
-    编译出的单线程 WASM 在浏览器 Web Worker 中运行，并由 KiCad 自己的 <code>AsString()</code>
-    做格式化往返。它验证的是 ADR 0001 / 0003 / 0005 的第一块工程基础，还不是完整工作台。
-  </p>
+  <div class="shell">
+    <header>
+      <div>
+        <p class="eyebrow">KiCad C++ &rarr; Emscripten WASM &rarr; Web Worker</p>
+        <h1>kicad-wasm <span>· M1 几何引擎</span></h1>
+        <p class="lead">KiCad 10.0.5 的 <code>libs/kimath</code> 正在浏览器里执行。拖动两条线段的端点，交点与最短距离由 WASM 里的 <code>SEG::Intersect</code>、<code>SEG::Distance</code> 实时计算。</p>
+      </div>
+      <span id="status" class="badge">WASM 启动中…</span>
+    </header>
 
-  <div class="row">
-    <input type="file" id="file" accept=".kicad_sch,.kicad_pcb,.kicad_sym,.kicad_mod,.txt" />
-    <button id="loadSample">加载 8051 示例</button>
-    <button id="run">用 WASM 解析</button>
-    <span id="status" class="badge">启动中</span>
-  </div>
+    <div class="layout">
+      <section class="panel geometry-panel">
+        <div class="panel-head">
+          <div>
+            <h2>交互式几何诊断</h2>
+            <p class="sub">单位：KiCad 内部单位；坐标原点和 y 轴方向与 KiCad 几何层一致。</p>
+          </div>
+          <div class="metric"><strong id="distance">—</strong><span>线段距离 (IU)</span></div>
+        </div>
+        <div class="canvas-stage">
+          <canvas id="scene" aria-label="KiCad kimath 可拖拽线段诊断"></canvas>
+          <div class="canvas-hint">拖动四个彩色端点</div>
+        </div>
+        <div class="legend">
+          <span><i style="background:#54d5ff"></i>线段 A</span>
+          <span><i style="background:#ffc857"></i>线段 B</span>
+          <span><i style="background:#4fe09a"></i>WASM 交点</span>
+          <span><i style="background:#b59cff"></i>最近点/辅助点</span>
+        </div>
+        <div class="geometry-meta">
+          <div class="meta-card"><span>交点（KiCad SEG 结果）</span><strong id="hit">—</strong></div>
+          <div class="meta-card"><span>调用路径</span><strong>Worker → C ABI → kimath</strong></div>
+          <div class="meta-card"><span>几何自测</span><strong id="geometry-summary">运行中…</strong></div>
+        </div>
+      </section>
 
-  <textarea id="text" rows="10" spellcheck="false">(kicad_sch (version 20231120) (generator "kicad-wasm-smoke"))
+      <aside class="panel tests-panel">
+        <h2>KiCad kimath 自测</h2>
+        <p class="sub">来自真实 KiCad 源码函数的观测结果</p>
+        <div id="tests" class="test-list"></div>
+      </aside>
+
+      <section class="panel parser-panel">
+        <h2>M0 解析器仍在线</h2>
+        <p class="sub">S-expression 解析与 KiCad <code>AsString()</code> 往返回归</p>
+        <div class="parser-controls">
+          <button id="loadSample">加载 8051 示例</button>
+          <button id="run" class="primary">用 WASM 解析</button>
+          <input type="file" id="file" accept=".kicad_sch,.kicad_pcb,.kicad_sym,.kicad_mod,.txt" />
+        </div>
+        <textarea id="text" rows="5" spellcheck="false">(kicad_sch (version 20231120) (generator "kicad-wasm-smoke"))
 </textarea>
-
-  <pre id="out">等待 WASM 就绪…</pre>
+        <pre id="out">等待 WASM 就绪…</pre>
+      </section>
+    </div>
+  </div>
 
   <script>
     const worker = new Worker('worker.js');
@@ -65,16 +176,256 @@
       el.className = err ? 'badge err' : 'badge';
     }
 
-    $('loadSample').onclick = async () => {
-      setStatus('加载示例…');
+    const canvas = $('scene');
+    const ctx = canvas.getContext('2d');
+    const WORLD_W = 180;
+    const WORLD_H = 140;
+    const PAD = 34;
+    const segments = [
+      [{ x: 20, y: 30 }, { x: 150, y: 115 }],
+      [{ x: 20, y: 115 }, { x: 150, y: 30 }],
+    ];
+    const colors = ['#54d5ff', '#ffc857'];
+    let drag = null;
+    let geomResult = null;
+    let selftest = null;
+    let recomputeSeq = 0;
+
+    function sizeCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.round(rect.width * dpr));
+      canvas.height = Math.max(1, Math.round(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawGeometry();
+    }
+
+    function worldToCanvas(p) {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      return {
+        x: PAD + (p.x / WORLD_W) * (w - PAD * 2),
+        y: PAD + (p.y / WORLD_H) * (h - PAD * 2),
+      };
+    }
+
+    function canvasToWorld(x, y) {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const wx = ((x - PAD) / (w - PAD * 2)) * WORLD_W;
+      const wy = ((y - PAD) / (h - PAD * 2)) * WORLD_H;
+      return {
+        x: Math.max(0, Math.min(WORLD_W, Math.round(wx))),
+        y: Math.max(0, Math.min(WORLD_H, Math.round(wy))),
+      };
+    }
+
+    function drawGrid() {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#0d141d';
+      ctx.fillRect(0, 0, w, h);
+      ctx.lineWidth = 1;
+
+      for (let x = 0; x <= WORLD_W; x += 10) {
+        const a = worldToCanvas({ x, y: 0 });
+        const b = worldToCanvas({ x, y: WORLD_H });
+        ctx.strokeStyle = x % 50 === 0 ? 'rgba(120, 145, 174, .24)' : 'rgba(78, 101, 128, .14)';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        if (x % 50 === 0) {
+          ctx.fillStyle = 'rgba(143, 161, 183, .72)';
+          ctx.font = '10px ui-monospace, Consolas, monospace';
+          ctx.fillText(String(x), a.x + 3, h - 12);
+        }
+      }
+
+      for (let y = 0; y <= WORLD_H; y += 10) {
+        const a = worldToCanvas({ x: 0, y });
+        const b = worldToCanvas({ x: WORLD_W, y });
+        ctx.strokeStyle = y % 50 === 0 ? 'rgba(120, 145, 174, .24)' : 'rgba(78, 101, 128, .14)';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        if (y % 50 === 0) {
+          ctx.fillStyle = 'rgba(143, 161, 183, .72)';
+          ctx.font = '10px ui-monospace, Consolas, monospace';
+          ctx.fillText(String(y), 10, a.y + 3);
+        }
+      }
+    }
+
+    function drawGeometry() {
+      if (!ctx) return;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (!w || !h) return;
+      drawGrid();
+
+      if (geomResult && geomResult.hit) {
+        const hit = worldToCanvas({ x: geomResult.hit[0], y: geomResult.hit[1] });
+        const pulse = 17 + Math.sin(performance.now() / 220) * 2;
+        ctx.beginPath();
+        ctx.arc(hit.x, hit.y, pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(79, 224, 154, .34)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
+      segments.forEach((seg, si) => {
+        const a = worldToCanvas(seg[0]);
+        const b = worldToCanvas(seg[1]);
+        ctx.save();
+        ctx.strokeStyle = colors[si];
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = colors[si];
+        ctx.shadowBlur = 9;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+
+        seg.forEach((p, pi) => {
+          const c = worldToCanvas(p);
+          const active = drag && drag.seg === si && drag.point === pi;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, active ? 9 : 7, 0, Math.PI * 2);
+          ctx.fillStyle = active ? '#f7fbff' : colors[si];
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#0d141d';
+          ctx.stroke();
+          if (active) {
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, 12, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(255,255,255,.45)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        });
+      });
+
+      if (geomResult && geomResult.hit) {
+        const hit = worldToCanvas({ x: geomResult.hit[0], y: geomResult.hit[1] });
+        ctx.beginPath();
+        ctx.arc(hit.x, hit.y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = '#4fe09a';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#0b1017';
+        ctx.stroke();
+        ctx.fillStyle = '#9ff0c4';
+        ctx.font = '600 11px ui-monospace, Consolas, monospace';
+        ctx.fillText(
+          'SEG::Intersect(' + geomResult.hit[0] + ', ' + geomResult.hit[1] + ')',
+          Math.min(hit.x + 12, w - 180),
+          Math.max(hit.y - 12, 16),
+        );
+      }
+    }
+
+    async function recomputeGeometry() {
+      const token = ++recomputeSeq;
+      const [a, b] = segments[0];
+      const [c, d] = segments[1];
       try {
-        const res = await fetch('../samples/8051_min_system.kicad_sch');
-        if (!res.ok) throw new Error('HTTP ' + res.status + '');
-        $('text').value = await res.text();
-        setStatus('已加载 · ' + $('text').value.length + ' 字符');
-      } catch (e) {
+        const res = await rpc('geometry.segIntersect', {
+          ax: a.x, ay: a.y, bx: b.x, by: b.y,
+          cx: c.x, cy: c.y, dx: d.x, dy: d.y,
+        });
+        if (token !== recomputeSeq) return;
+        geomResult = res;
+        $('distance').textContent = String(res.distance);
+        $('hit').textContent = res.hit ? '(' + res.hit[0] + ', ' + res.hit[1] + ')' : '不相交';
+        window.__kicadWasmM1.geomResult = res;
+        drawGeometry();
+      } catch (err) {
+        setStatus('几何计算失败', true);
+        $('out').textContent = String(err && err.message || err);
+      }
+    }
+
+    function pointerWorld(ev) {
+      const rect = canvas.getBoundingClientRect();
+      return canvasToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+    }
+
+    canvas.addEventListener('pointerdown', (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      let best = null;
+      segments.forEach((seg, si) => seg.forEach((p, pi) => {
+        const c = worldToCanvas(p);
+        const d = Math.hypot(c.x - x, c.y - y);
+        if (d <= 18 && (!best || d < best.d)) best = { seg: si, point: pi, d };
+      }));
+      if (!best) return;
+      drag = best;
+      canvas.setPointerCapture(ev.pointerId);
+      drawGeometry();
+    });
+
+    canvas.addEventListener('pointermove', (ev) => {
+      if (!drag) return;
+      segments[drag.seg][drag.point] = pointerWorld(ev);
+      drawGeometry();
+      recomputeGeometry();
+    });
+
+    function endDrag(ev) {
+      if (!drag) return;
+      drag = null;
+      try { canvas.releasePointerCapture(ev.pointerId); } catch {}
+      drawGeometry();
+      recomputeGeometry();
+    }
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    window.addEventListener('resize', sizeCanvas);
+
+    function renderTests(geo) {
+      const host = $('tests');
+      host.textContent = '';
+      geo.tests.forEach((test) => {
+        const row = document.createElement('div');
+        row.className = 'test ' + (test.pass ? 'pass' : 'fail');
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        const name = document.createElement('span');
+        name.className = 'test-name';
+        name.textContent = test.name;
+        name.title = test.detail;
+        const state = document.createElement('span');
+        state.className = 'test-state';
+        state.textContent = test.pass ? 'PASS' : 'FAIL';
+        row.append(dot, name, state);
+        host.appendChild(row);
+      });
+      $('geometry-summary').textContent = geo.tests.filter((t) => t.pass).length + ' / ' + geo.tests.length + ' PASS';
+    }
+
+    async function loadSample() {
+      setStatus('加载 8051 示例…');
+      const res = await fetch('../samples/8051_min_system.kicad_sch');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      $('text').value = await res.text();
+      return $('text').value.length;
+    }
+
+    $('loadSample').onclick = async () => {
+      try {
+        const length = await loadSample();
+        setStatus('已加载 · ' + length + ' 字符');
+      } catch (err) {
         setStatus('加载失败', true);
-        $('out').textContent = String(e);
+        $('out').textContent = String(err);
       }
     };
 
@@ -82,24 +433,21 @@
       const f = ev.target.files[0];
       if (!f) return;
       $('text').value = await f.text();
-      setStatus('已选 ' + f.name);
+      setStatus('已读入 ' + f.name);
     };
 
-    $('run').onclick = async () => {
+    async function runParser(auto = false) {
       setStatus('解析中…');
       try {
         const t0 = performance.now();
         const res = await rpc('sexpr.parse', { text: $('text').value });
         const ms = (performance.now() - t0).toFixed(1);
-
         if (!res.ok) {
           setStatus('解析失败', true);
           $('out').textContent = 'error: ' + res.error;
-          return;
+          return false;
         }
-
         const st = res.stats;
-        setStatus('解析成功');
         $('out').textContent =
           'root    : ' + st.root + '\n' +
           'nodes   : ' + st.nodes + '  (lists ' + st.lists + ', symbols ' + st.symbols +
@@ -108,23 +456,41 @@
           'dump    : ' + res.dump.length + ' chars (KiCad SEXPR::AsString())\n' +
           'elapsed : ' + ms + ' ms\n\n' +
           '--- dump 前 600 字符 ---\n' + res.dump.slice(0, 600);
-      } catch (e) {
+        const geoPass = !selftest || selftest.ok;
+        setStatus('解析成功 · M1 几何自测 ' + (geoPass ? 'PASS' : 'FAIL'));
+        window.__kicadWasmM1.parser = res.stats;
+        return true;
+      } catch (err) {
         setStatus('出错', true);
-        $('out').textContent = String(e && e.message || e);
+        $('out').textContent = String(err && err.message || err);
+        return false;
       }
-    };
+    }
 
+    $('run').onclick = () => runParser(false);
+
+    window.__kicadWasmM1 = { geomResult: null, selftest: null, parser: null };
+
+    sizeCanvas();
     rpc('ping')
       .then(async (r) => {
         setStatus('WASM 就绪 · ' + r.version);
+        $('out').textContent = 'WASM 已就绪：' + r.version + '\n等待解析…';
+
+        selftest = await rpc('geometry.selftest');
+        window.__kicadWasmM1.selftest = selftest;
+        renderTests(selftest);
+        await recomputeGeometry();
 
         if (new URLSearchParams(location.search).has('auto')) {
-          await $('loadSample').onclick();
-          await $('run').onclick();
+          await loadSample();
+          await runParser(true);
         }
       })
-      .catch((e) => setStatus('WASM 启动失败: ' + e.message, true));
+      .catch((err) => {
+        setStatus('WASM 启动失败', true);
+        $('out').textContent = String(err && err.message || err);
+      });
   </script>
-  <p><small>本地查看：<code>node kicad-wasm/build/serve.mjs</code>，然后打开 <code>http://localhost:8765/kicad-wasm/web/?auto=1</code></small></p>
 </body>
 </html>
