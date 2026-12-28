@@ -54,3 +54,14 @@ reused from the open-source project below.
   licenses; the verbatim notice is bundled at `prebuilt/autoeda-engine/LICENSE-EMSCRIPTEN`. The
   Emscripten version is declarative metadata only and is not embedded in the WASM binary.
 - Build inputs and declarations are recorded in `autoeda-engine/versions.json`.
+
+## Bundled kicad-wasm prebuilt (KiCad-derived, GPL-3.0-or-later)
+
+- `prebuilt/kicad-wasm/dist/kicad_wasm.js` and `prebuilt/kicad-wasm/dist/kicad_wasm.wasm` are build
+  outputs derived from KiCad 10.0.5 C++ sources (`libs/sexpr` for M0 and `libs/kimath` for M1).
+- These prebuilt artifacts are distributed under **GPL-3.0-or-later**. Their corresponding source is the
+  pinned `kicad-source` submodule together with `kicad-wasm/` and `kicad-wasm/build/build.ps1`.
+- The verbatim GPL license text is bundled at
+  `prebuilt/kicad-wasm/LICENSE-GPL-3.0-or-later`.
+- `prebuilt/kicad-wasm/samples/8051_min_system.kicad_sch` is the 8051 minimum-system sample used by the
+  workbench smoke tests.

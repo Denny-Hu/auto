@@ -20,6 +20,7 @@
  * so `dsh plugin add ./dsh-autoeda` works directly from a checkout.
  */
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -521,14 +522,17 @@ export function createTools(ctx) {
   return [doctor, searchSymbols, generateSchematic, validateSchematic, exportSchematic]
 }
 
-/** Absolute path to the checkout containing `kicad-wasm`. */
+/** Absolute paths to the plugin package and its parent checkout. */
 const PACKAGE_ROOT = path.resolve(HERE, '..')
 const REPO_ROOT = path.resolve(PACKAGE_ROOT, '..')
 const WASM_ROUTE = '/autoeda-wasm'
 
-/** Resolve the kicad-wasm checkout; `AUTOEDA_WASM_DIR` may override it for packaged installs. */
+/** Resolve kicad-wasm assets: explicit override, bundled prebuilt, then checkout fallback. */
 export function wasmRoot() {
-  return path.resolve(process.env.AUTOEDA_WASM_DIR || path.join(REPO_ROOT, 'kicad-wasm'))
+  if (process.env.AUTOEDA_WASM_DIR) return path.resolve(process.env.AUTOEDA_WASM_DIR)
+  const bundled = path.join(PACKAGE_ROOT, 'prebuilt', 'kicad-wasm')
+  if (existsSync(path.join(bundled, 'dist', 'kicad_wasm.wasm'))) return bundled
+  return path.resolve(path.join(REPO_ROOT, 'kicad-wasm'))
 }
 
 /** Resolve the bundled autoeda_engine prebuilt; `AUTOEDA_ENGINE_DIR` may override it in tests. */
@@ -585,7 +589,7 @@ async function serveWasmAsset(request) {
     if (error?.code === 'ENOENT') {
       const hint = asset.delivery === 'engine'
         ? 'autoeda_engine prebuilt artifact is missing. Run: node autoeda-engine/build/build.mjs --clean --publish\n'
-        : 'kicad-wasm build output is missing. Run: powershell -ExecutionPolicy Bypass -File kicad-wasm/build/build.ps1\n'
+        : 'kicad-wasm assets are missing. Run: powershell -ExecutionPolicy Bypass -File kicad-wasm/build/build.ps1 -Publish\n'
       return new Response(hint, {
         status: 503, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
       })

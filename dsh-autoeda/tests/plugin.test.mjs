@@ -1,10 +1,11 @@
 // Tests for the @auto/dsh-autoeda DSH plugin. Run with: node --test tests/plugin.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { apply, createTools, runSidecar, runSidecarEvents, AutoedaError, name, inject, wasmAssetFor } from '../lib/index.js'
 
@@ -318,6 +319,7 @@ test('package manifest exposes the DSH Web React client bundle', () => {
   assert.match(client, /var VERSIONS_URL = '\/autoeda-wasm\/versions\.json'/)
   assert.match(client, /declaration\.emscripten !== '7\.0\.5'/)
   assert.match(client, /declaration\.kicad !== '10\.0\.5'/)
+  assert.match(client, /declaration\.engine !== '0\.1\.0'/)
   assert.match(client, /id: 'autoeda-declaration'/)
   const worker = readFileSync(path.join(ROOT, 'lib', 'autoeda-worker.js'), 'utf8')
   assert.match(worker, /importScripts\('\.\/kicad_wasm\.js'\)/)
@@ -325,7 +327,7 @@ test('package manifest exposes the DSH Web React client bundle', () => {
 })
 
 test('wasmAssetFor resolves only the fixed same-origin allowlist', () => {
-  const wasmRoot = path.resolve(ROOT, '..', 'kicad-wasm')
+  const wasmRoot = path.join(ROOT, 'prebuilt', 'kicad-wasm')
   assert.equal(
     wasmAssetFor('/autoeda-wasm/kicad_wasm.wasm').filePath,
     path.join(wasmRoot, 'dist', 'kicad_wasm.wasm'),
@@ -359,6 +361,38 @@ test('wasmAssetFor serves bundled autoeda_engine prebuilt assets separately from
   const versions = wasmAssetFor('/autoeda-wasm/versions.json')
   assert.equal(versions.filePath, path.join(prebuilt, 'versions.json'))
   assert.equal(versions.contentType, 'application/json; charset=utf-8')
+})
+
+test('packaged plugin ships self-contained kicad-wasm prebuilt assets', () => {
+  const prebuilt = path.join(ROOT, 'prebuilt', 'kicad-wasm')
+  for (const relative of [
+    path.join('dist', 'kicad_wasm.js'),
+    path.join('dist', 'kicad_wasm.wasm'),
+    path.join('samples', '8051_min_system.kicad_sch'),
+    'LICENSE-GPL-3.0-or-later',
+  ]) {
+    assert.ok(existsSync(path.join(prebuilt, relative)), 'missing prebuilt file: ' + relative)
+  }
+  const wasm = wasmAssetFor('/autoeda-wasm/kicad_wasm.wasm')
+  assert.equal(wasm.filePath, path.join(prebuilt, 'dist', 'kicad_wasm.wasm'))
+  assert.equal(wasm.delivery, 'kicad')
+  assert.equal(wasmAssetFor('/autoeda-wasm/kicad_wasm.js').filePath, path.join(prebuilt, 'dist', 'kicad_wasm.js'))
+  assert.equal(wasmAssetFor('/autoeda-wasm/sample.kicad_sch').filePath, path.join(prebuilt, 'samples', '8051_min_system.kicad_sch'))
+})
+
+test('AUTOEDA_WASM_DIR overrides the bundled kicad-wasm root', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'autoeda-wasm-root-'))
+  const previous = process.env.AUTOEDA_WASM_DIR
+  process.env.AUTOEDA_WASM_DIR = dir
+  t.after(() => {
+    if (previous === undefined) delete process.env.AUTOEDA_WASM_DIR
+    else process.env.AUTOEDA_WASM_DIR = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal(
+    wasmAssetFor('/autoeda-wasm/kicad_wasm.wasm').filePath,
+    path.join(dir, 'dist', 'kicad_wasm.wasm'),
+  )
 })
 
 test('wasm route serves engine metadata and gives an actionable 503 when prebuilt is missing', async (t) => {
@@ -437,9 +471,66 @@ test('apply() registers the anonymous wasm route when DSH Web injects webServer'
   assert.equal(workerResponse.headers.get('content-type'), 'text/javascript; charset=utf-8')
   assert.match(await workerResponse.text(), /importScripts\('\.\/kicad_wasm\.js'\)/)
 
+  const wasmResponse = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/kicad_wasm.wasm'))
+  assert.equal(wasmResponse.status, 200)
+  assert.equal(wasmResponse.headers.get('content-type'), 'application/wasm')
+  assert.equal(wasmResponse.headers.get('cache-control'), 'no-store')
+  assert.equal(wasmResponse.headers.get('x-content-type-options'), 'nosniff')
+  assert.ok((await wasmResponse.arrayBuffer()).byteLength > 100000)
+
   const missing = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/nope'))
   assert.equal(missing.status, 404)
 
   dispose()
   assert.equal(registered.length, 0)
+})
+
+test('packed plugin ships kicad-wasm prebuilt and needs no checkout', async (t) => {
+  const work = mkdtempSync(path.join(os.tmpdir(), 'autoeda-pack-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+  const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  const packed = JSON.parse(execFileSync(process.execPath, [
+    npmCli, 'pack', '--json', '--pack-destination', work,
+  ], { cwd: ROOT, encoding: 'utf8' }))
+  const manifest = Object.values(packed)[0]
+  assert.ok(manifest && manifest.filename, 'npm pack did not report a tarball')
+  const extract = path.join(work, 'extract')
+  mkdirSync(extract)
+  execFileSync('tar', ['-xzf', path.join(work, manifest.filename), '-C', extract], { stdio: 'ignore' })
+  const packageRoot = path.join(extract, 'package')
+  assert.equal(existsSync(path.join(work, 'kicad-wasm')), false)
+
+  const packedIndex = await import(pathToFileURL(path.join(packageRoot, 'lib', 'index.js')).href)
+  const kicadWasm = packedIndex.wasmAssetFor('/autoeda-wasm/kicad_wasm.wasm')
+  assert.equal(
+    kicadWasm.filePath,
+    path.join(packageRoot, 'prebuilt', 'kicad-wasm', 'dist', 'kicad_wasm.wasm'),
+  )
+  assert.ok(existsSync(kicadWasm.filePath))
+
+  let route
+  const ctx = {
+    tools: { register() { return () => {} } },
+    workingDirectory: { async ensure() { return work } },
+    inject(deps, callback) {
+      callback({
+        effect(factory) { factory() },
+        webServer: { register(value) { route = value; return () => {} } },
+      })
+    },
+  }
+  const dispose = packedIndex.apply(ctx)
+  assert.equal(typeof route?.resource, 'function')
+  for (const [pathname, expectedType] of [
+    ['/autoeda-wasm/kicad_wasm.js', 'text/javascript; charset=utf-8'],
+    ['/autoeda-wasm/kicad_wasm.wasm', 'application/wasm'],
+    ['/autoeda-wasm/sample.kicad_sch', 'text/plain; charset=utf-8'],
+    ['/autoeda-wasm/autoeda_engine.wasm', 'application/wasm'],
+    ['/autoeda-wasm/versions.json', 'application/json; charset=utf-8'],
+  ]) {
+    const response = await route.resource(new Request('http://127.0.0.1' + pathname))
+    assert.equal(response.status, 200, pathname)
+    assert.equal(response.headers.get('content-type'), expectedType, pathname)
+  }
+  dispose()
 })

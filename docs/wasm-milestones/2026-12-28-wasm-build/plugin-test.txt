@@ -1,24 +1,27 @@
-✔ plugin exports the Cordis identity and services (1.195ms)
-✔ apply() registers the five KiCad tools with DSH-compatible definitions (0.813ms)
-✔ runSidecar: doctor reports the local toolchain (651.0639ms)
-✔ runSidecar: a non-JSON request is reported as a structured autoeda error (150.0068ms)
-✔ runSidecar: a pre-aborted signal rejects with AbortError without spawning (0.3427ms)
-✔ runSidecarEvents: streams NDJSON stage events and resolves with the completed result (2077.5756ms)
-✔ runSidecarEvents: sidecar errors reject with the structured AutoedaError (208.7714ms)
-✔ runSidecarEvents: a pre-aborted signal rejects with AbortError without spawning (0.5238ms)
-✔ kicad_generate_schematic: progressive:true returns the stage timeline through the registered tool (4911.7584ms)
-✔ end-to-end through the registered tools: search -> generate -> validate -> export (17339.206ms)
-✔ generate reports design errors and refuses to write outside the working directory (4122.9457ms)
-✔ package manifest exposes the DSH Web React client bundle (3.7708ms)
-✔ wasmAssetFor resolves only the fixed same-origin allowlist (2.0885ms)
-✔ wasmAssetFor serves bundled autoeda_engine prebuilt assets separately from kicad-wasm (0.2771ms)
-✔ wasm route serves engine metadata and gives an actionable 503 when prebuilt is missing (64.3415ms)
-✔ apply() registers the anonymous wasm route when DSH Web injects webServer (4.23ms)
-ℹ tests 16
+✔ plugin exports the Cordis identity and services (1.0398ms)
+✔ apply() registers the five KiCad tools with DSH-compatible definitions (0.7718ms)
+✔ runSidecar: doctor reports the local toolchain (617.7795ms)
+✔ runSidecar: a non-JSON request is reported as a structured autoeda error (163.0391ms)
+✔ runSidecar: a pre-aborted signal rejects with AbortError without spawning (0.3469ms)
+✔ runSidecarEvents: streams NDJSON stage events and resolves with the completed result (1941.64ms)
+✔ runSidecarEvents: sidecar errors reject with the structured AutoedaError (159.7125ms)
+✔ runSidecarEvents: a pre-aborted signal rejects with AbortError without spawning (0.3569ms)
+✔ kicad_generate_schematic: progressive:true returns the stage timeline through the registered tool (3856.3497ms)
+✔ end-to-end through the registered tools: search -> generate -> validate -> export (13827.4818ms)
+✔ generate reports design errors and refuses to write outside the working directory (3848.5237ms)
+✔ package manifest exposes the DSH Web React client bundle (0.8395ms)
+✔ wasmAssetFor resolves only the fixed same-origin allowlist (0.9972ms)
+✔ wasmAssetFor serves bundled autoeda_engine prebuilt assets separately from kicad-wasm (0.3591ms)
+✔ packaged plugin ships self-contained kicad-wasm prebuilt assets (0.52ms)
+✔ AUTOEDA_WASM_DIR overrides the bundled kicad-wasm root (0.7725ms)
+✔ wasm route serves engine metadata and gives an actionable 503 when prebuilt is missing (24.6033ms)
+✔ apply() registers the anonymous wasm route when DSH Web injects webServer (3.432ms)
+✔ packed plugin ships kicad-wasm prebuilt and needs no checkout (872.3607ms)
+ℹ tests 19
 ℹ suites 0
-ℹ pass 16
+ℹ pass 19
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 29645.4572
+ℹ duration_ms 25404.2143

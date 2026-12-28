@@ -106,6 +106,21 @@ DSH Web 的同源 `/autoeda-wasm` 固定 allowlist 新增：
 
 默认从包内 `prebuilt/autoeda-engine/` 读取，支持 `AUTOEDA_ENGINE_DIR` 覆盖。缺失时返回 `503` 并提示执行上面的构建发布命令；成功响应带 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`。
 
+同一插件包的 `dsh-autoeda/prebuilt/kicad-wasm/` 也随包提交，使安装或 `npm pack` 解包后的插件无需仓库
+checkout、Emscripten 或本地构建即可运行 M0/M1 工作台：
+
+```text
+dist/kicad_wasm.js                  13,022 B
+dist/kicad_wasm.wasm                291,866 B
+samples/8051_min_system.kicad_sch   117,944 B
+LICENSE-GPL-3.0-or-later            # KiCad LICENSE.GPLv3 原文
+```
+
+`lib/index.js` 的 `wasmRoot()` 解析顺序是：`AUTOEDA_WASM_DIR` → 包内 `prebuilt/kicad-wasm/` →
+仓库 `kicad-wasm/`（仅 checkout 开发回退）。更新预构建执行
+`powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1 -Publish`，再跑
+`node --test dsh-autoeda\tests\plugin.test.mjs` 中的 `npm pack` 解包自包含测试。
+
 React 工作台启动时先请求 `versions.json`，核对 Emscripten `7.0.5`、KiCad `10.0.5`、engine `0.1.0`、ABI `1`、artifact/loader 名和 GPL 声明；核对通过后写入 `window.__autoeda.declaration`，并在页面 `#autoeda-declaration` 显示：
 
 ```text
@@ -115,6 +130,9 @@ Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1
 ### 4. 许可与第三方声明
 
 - `autoeda_engine.wasm` / `.js` 是 KiCad 10.0.5 C++ 的衍生构建产物，按 **GPL-3.0-or-later** 分发；
+- `kicad-wasm` 的 `kicad_wasm.js` / `kicad_wasm.wasm` 同样是由 KiCad 10.0.5 C++（`libs/sexpr`、
+  `libs/kimath`）编译的衍生预构建，按 **GPL-3.0-or-later** 分发，GPL 原文随
+  `dsh-autoeda/prebuilt/kicad-wasm/LICENSE-GPL-3.0-or-later` 交付；
 - GPL 原文、KiCad 第三方许可声明与 Emscripten 许可均随预构建交付；
 - `dsh-autoeda/THIRD_PARTY_NOTICES.md` 说明源码对应关系、产物许可与预构建位置。
 
@@ -128,7 +146,8 @@ Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1
 | 干净构建与发布 | `node autoeda-engine\build\build.mjs --clean --publish` | **PASS**，exit 0；8/8 编译链接步骤，WASM `17,023 B`、loader `10,392 B` | [`build-clean-publish.txt`](build-clean-publish.txt) |
 | 本地 `dist` 烟测 | `node autoeda-engine\build\smoke-node.mjs` | **PASS**，exit 0；ABI `1`、`kicad-cpp`、`SEG::Distance` 25/25、无 `7.0.5` 嵌入、三份许可存在 | [`smoke-dist.txt`](smoke-dist.txt) |
 | DSH 预构建烟测 | `node autoeda-engine\build\smoke-node.mjs --prebuilt` | **PASS**，exit 0；同一产物与声明完整，CommonJS 边界可加载 | [`smoke-prebuilt.txt`](smoke-prebuilt.txt) |
-| DSH 插件单测 | `node --test dsh-autoeda\tests\plugin.test.mjs` | **16 passed / 0 fail**，exit 0；覆盖预构建 allowlist、路由 503/元数据、工作台声明校验 | [`plugin-test.txt`](plugin-test.txt) |
+| DSH 插件单测 | `node --test dsh-autoeda\tests\plugin.test.mjs` | **19 passed / 0 fail**，exit 0；覆盖预构建 allowlist、路由 503/元数据、`engine 0.1.0` 严格声明校验，以及 `npm pack` 解包后无 checkout 的自包含路由 | [`plugin-test.txt`](plugin-test.txt) |
+| `kicad-wasm` 预构建发布 | `powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1 -Publish` | **PASS**，exit 0；复制 `kicad_wasm.js`（13,022 B）、`kicad_wasm.wasm`（291,866 B）、8051 样例与 GPL 原文到 `dsh-autoeda/prebuilt/kicad-wasm/` | [`kicad-wasm-publish.txt`](kicad-wasm-publish.txt) |
 | Python 引擎回归 | `python -m pytest dsh-autoeda/tests/test_autoeda.py -q` | **46 passed / 1 warning**，exit 0（警告来自本机 `anyio` 插件弃用提示） | [`pytest.txt`](pytest.txt) |
 | 旧 `kicad-wasm` M0 回归 | `node kicad-wasm\build\smoke-node.mjs` | **PASS**，exit 0；8051 解析 15,893 节点、往返 PASS | [`kicad-wasm-m0-node.txt`](kicad-wasm-m0-node.txt) |
 | 旧 `kicad-wasm` M1 回归 | `node kicad-wasm\build\smoke-geometry.mjs` | **PASS**，exit 0；8/8 `kimath` 自测与动态 ABI PASS | [`kicad-wasm-m1-node.txt`](kicad-wasm-m1-node.txt) |
@@ -147,9 +166,9 @@ Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1
 ## 已知边界与说明
 
 - 构建日志中 CMake `4.2.0-rc1` 警告其不支持 Emscripten shared libraries。本目标构建普通可执行文件为 JS/WASM，不使用 shared library；构建实际成功并 exit 0，该警告非致命。
-- 浏览器工作台当前仍通过 `kicad_wasm.wasm` 执行 M0/M1 诊断；本轮它读取并展示 `autoeda_engine` 的版本声明，但尚未把 Worker 的几何/解析命令切到 `autoeda_engine.wasm`。完整文档对象、读写属性与统一 JSON 命令信封在 Issue #3 完成。
+- 浏览器工作台当前仍通过包内预构建的 `kicad_wasm.wasm` 执行 M0/M1 诊断；本轮它读取并严格核对 `autoeda_engine` 的版本声明，但尚未把 Worker 的几何/解析命令切到 `autoeda_engine.wasm`。完整文档对象、读写属性与统一 JSON 命令信封在 Issue #3 完成。
 - `autoeda_engine` 的 ABI 1 目前只包含 `ae_engine_abi()` 与真实 Kimath `SEG::Distance` 探针，不能当作完整 Eeschema/Pcbnew 引擎。
-- `kicad-wasm/dist/` 仍不提交，运行现有 M0/M1 工作台仍需按前序里程碑构建 M0/M1 诊断切片；随 DSH 插件提交的是独立 `autoeda_engine` 预构建。
+- `kicad-wasm/dist/` 仍不提交，但同版本预构建已复制到 `dsh-autoeda/prebuilt/kicad-wasm/` 并随 npm 包分发：安装或解包后的插件不再需要仓库 checkout 或本地构建即可运行 M0/M1 工作台；需要更新预构建时用 `build.ps1 -Publish` 同步。`kicad-wasm/dist/` 与 `autoeda-engine/dist/` 仍是本地构建输出（已忽略）。
 - 本轮实际验证的是 `--clean` 删除 `build/out/` 后的重建；`kicad-source/` 缺失时自动执行 `git submodule update --init` 的分支已实现，但本轮未清空已初始化的子模块单独重测。生成目录与 `kicad-source/` 均未带入提交。
 
 ## 下一步

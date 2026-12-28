@@ -80,14 +80,16 @@ auto/
 `autoeda-engine/versions.json` 声明并在 preflight 中与真实工具链/子模块核对；Emscripten 版本号只作声明，
 不编入 WASM 二进制。`node autoeda-engine\build\build.mjs --clean --publish` 一条命令重建并发布到
 `dsh-autoeda/prebuilt/autoeda-engine/`，DSH 同源路由提供 `autoeda_engine.js` / `.wasm` / `versions.json`，
-React 工作台启动时读取并核对声明。GPL-3.0-or-later 文本、KiCad 第三方许可声明与 Emscripten 许可随包交付。
+React 工作台启动时读取并严格核对 `engine 0.1.0` 等声明。原有 `kicad-wasm` M0/M1 预构建也已随包提交到
+`dsh-autoeda/prebuilt/kicad-wasm/`（用 `powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1 -Publish`
+刷新），因此 `npm pack` 解包后的插件不依赖仓库 checkout 即可加载 Worker/WASM。GPL-3.0-or-later 文本、
+KiCad 第三方许可声明与 Emscripten 许可随包交付。
 证据见 [`docs/wasm-milestones/2026-12-28-wasm-build/`](docs/wasm-milestones/2026-12-28-wasm-build/README.md)。
 
 本机查看：
 
 ```powershell
-# 1) DSH Web 工作台：先构建 WASM 产物，再启动 Web profile
-powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1
+# 1) DSH Web 工作台：插件包已含 kicad-wasm 预构建，直接启动 Web profile
 $env:DSH_HOME = 'D:\dsh\dsh-data'
 dsh plugin --profile web add .\dsh-autoeda   # 已接入可跳过
 dsh --profile web --no-open --port 8780
@@ -220,6 +222,7 @@ Pop-Location
 
 # 浏览器内 KiCad WASM（M0/M1；需 Emscripten 与 kicad-source 子模块）
 powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1 -Clean
+powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1 -Publish   # 同步 dsh-autoeda/prebuilt/kicad-wasm/
 node kicad-wasm\build\smoke-node.mjs
 node kicad-wasm\build\smoke-geometry.mjs
 node kicad-wasm\build\serve.mjs 8765   # 另开终端保持运行
@@ -238,10 +241,15 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 提交前的本机验证结果：
 
 - Python：**46 passed**
-- Node 插件：**16 passed**（新增预构建资源 allowlist、路由 503/headers 与声明核对测试）
+- Node 插件：**19 passed**（新增 `prebuilt/kicad-wasm` 自包含资源、`AUTOEDA_WASM_DIR` 覆盖、路由
+  503/headers、`engine 0.1.0` 严格核对，以及 `npm pack` 解包后无 checkout 的端到端路由测试）
 - `autoeda-engine` preflight：**3 passed**；`build.mjs --clean --publish` PASS；`smoke-node.mjs` 与
   `smoke-node.mjs --prebuilt` 均 PASS（WASM 17,023 B、ABI 1、KiCad `SEG::Distance` 25/25、Emscripten
   `7.0.5` 字符串不在 WASM 中、三份许可文件随包）
+- `kicad-wasm` 预构建交付：`build.ps1 -Publish` 实测 PASS（`kicad_wasm.js` 13,022 B /
+  `kicad_wasm.wasm` 291,866 B 与 8051 样例再发布后哈希不变）；`npm pack` 解包的插件在无
+  `kicad-wasm/` checkout 时仍可通过同源路由返回 `kicad_wasm.js/.wasm`、`sample.kicad_sch`、
+  `autoeda_engine.wasm` 与 `versions.json`
 - 真实 DSH `0.4.0-rc.1` + 临时 `DSH_HOME` + 便携 Node `24.24.0`：`dsh plugin add` 与
   `--dump-config` 成功；真实 Cordis 挂载后 5 个工具全部注册，`kicad_doctor` 返回
   `kicad-cli 10.0.5` 和 223 个符号库，卸载后注册工具数从 5 降为 0
@@ -254,7 +262,8 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 - DSH Web 原生 React slot（2026-12-28）：真实 DSH `0.4.0-rc.1` Web profile（`127.0.0.1:8780`）+
   无头 Chrome 冒烟 **PASS（exit 0）**；侧边栏 `EDA 工作台` 挂载、同源 Worker/WASM 加载、8/8
   `kimath` 自测、8051 样例 15,893 节点解析、拖拽几何变化全部通过；原始输出与截图见
-  [`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)- Issue #2 DSH Web 工作台声明核对（2026-12-28）：真实 DSH `0.4.0-rc.1` Web profile + 无头 Chrome
+  [`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)
+- Issue #2 DSH Web 工作台声明核对（2026-12-28）：真实 DSH `0.4.0-rc.1` Web profile + 无头 Chrome
   冒烟 **PASS（exit 0）**；工作台读取 `/autoeda-wasm/versions.json`，页面显示
   `Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1`，M0/M1 回归保持通过；原始输出与截图见
   [`docs/wasm-milestones/2026-12-28-wasm-build/`](docs/wasm-milestones/2026-12-28-wasm-build/README.md)
@@ -277,3 +286,6 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 - `dsh-autoeda/prebuilt/autoeda-engine/autoeda_engine.wasm` / `autoeda_engine.js` 是由 KiCad 10.0.5 C++
   编译的预构建产物，按 **GPL-3.0-or-later** 分发；包内同时附带
   `LICENSE-GPL-3.0-or-later`、`THIRD_PARTY_LICENSES.md` 与 `LICENSE-EMSCRIPTEN`。
+- `dsh-autoeda/prebuilt/kicad-wasm/dist/kicad_wasm.js` 与 `kicad_wasm.wasm` 同样是由 KiCad 10.0.5 C++
+  源码（`libs/sexpr`、`libs/kimath`）编译的预构建衍生品，按 **GPL-3.0-or-later** 分发；包内附带
+  `prebuilt/kicad-wasm/LICENSE-GPL-3.0-or-later`，对应源码为 `kicad-wasm/` 与 `kicad-source/` 子模块。

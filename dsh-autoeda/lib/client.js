@@ -231,7 +231,7 @@ window.__ModuleLoader__.load({
       if (declaration.artifact !== 'autoeda_engine.wasm') throw new Error('versions.json: unexpected artifact ' + declaration.artifact)
       if (declaration.loader !== 'autoeda_engine.js') throw new Error('versions.json: unexpected loader ' + declaration.loader)
       if (declaration.license !== 'GPL-3.0-or-later') throw new Error('versions.json: unexpected license ' + declaration.license)
-      if (typeof declaration.engine !== 'string' || !declaration.engine) throw new Error('versions.json: missing engine version')
+      if (declaration.engine !== '0.1.0') throw new Error('versions.json: expected engine 0.1.0, got ' + declaration.engine)
       return declaration
     }
 
@@ -328,7 +328,7 @@ window.__ModuleLoader__.load({
             var declared = validateDeclaration(await versionsResponse.json())
             if (disposed) return
             setDeclaration(declared)
-            setBoot({ phase: 'starting', status: 'Engine declaration verified - connecting WASM Worker...', error: null })
+            setBoot({ phase: 'starting', status: '版本声明已核对 · 正在连接 WASM Worker…', error: null })
 
             var pong = await rpc('ping', {})
             if (disposed) return

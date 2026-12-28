@@ -1,0 +1,35 @@
+[kicad-wasm] emsdk   : C:\work\emsdk
+[kicad-wasm] kicad   : C:\Users\user1\orca\projects\auto\kicad-source
+[kicad-wasm] build   : C:\Users\user1\orca\projects\auto\kicad-wasm\build\out
+-- Configuring done (0.6s)
+-- Generating done (0.0s)
+-- Build files have been written to: C:/Users/user1/orca/projects/auto/kicad-wasm/build/out
+ninja: no work to do.
+[kicad-wasm] dist:
+
+Name            Length
+----            ------
+kicad_wasm.js    13022
+kicad_wasm.wasm 291866
+
+
+[kicad-wasm] published prebuilt artifacts to C:\Users\user1\orca\projects\auto\dsh-autoeda\prebuilt\kicad-wasm
+CMake Warning at C:/work/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake:26 (message):
+  This version of cmake (4.2.0-rc1) does not support emscripten shared
+  libraries.  Use a cmake version outside of 4.2.0-4.2.5 and 4.3.0-4.3.2 if
+  you need shared library support
+Call Stack (most recent call first):
+  build/out/CMakeFiles/4.2.0-rc1/CMakeSystem.cmake:6 (include)
+  CMakeLists.txt:3 (project)
+
+
+CMake Warning at C:/work/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake:26 (message):
+  This version of cmake (4.2.0-rc1) does not support emscripten shared
+  libraries.  Use a cmake version outside of 4.2.0-4.2.5 and 4.3.0-4.3.2 if
+  you need shared library support
+Call Stack (most recent call first):
+  C:/Program Files/CMake/share/cmake-4.2/Modules/Platform/Emscripten.cmake:9 (include)
+  C:/Program Files/CMake/share/cmake-4.2/Modules/CMakeSystemSpecificInformation.cmake:32 (include)
+  CMakeLists.txt:3 (project)
+
+

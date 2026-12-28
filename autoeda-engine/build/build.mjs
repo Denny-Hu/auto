@@ -50,6 +50,8 @@ function readDeclaredVersions() {
       fail(`versions.json is missing string field "${key}"`)
     }
   }
+  if (versions.schemaVersion !== 1) fail(`versions.json schemaVersion must be 1, got ${versions.schemaVersion}`)
+  if (versions.api !== 1) fail(`versions.json api must be 1, got ${versions.api}`)
   return versions
 }
 
