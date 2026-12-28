@@ -49,6 +49,7 @@ auto/
 ## 设计记录：浏览器内 KiCad
 
 正在把 KiCad 的功能整体搬进浏览器（KiCad C++ → Emscripten WASM 引擎、React 的 DSH 原生 slot 插件 UI、three.js 3D）。已定案的架构决策见 [`docs/adr/`](docs/adr/)，领域词汇见 [`GLOSSARY.md`](GLOSSARY.md)。实现落地之前，下面各节描述的 `kicad-cli` 插件仍是当前可用版本。
+
 ## 已接入的 5 个 DSH 工具
 
 | 工具 | 能力 |
