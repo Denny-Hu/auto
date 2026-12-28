@@ -12,7 +12,10 @@
 //      same-origin Worker (`/autoeda-wasm/worker.js`), loads `kicad_wasm.wasm`,
 //      runs KiCad kimath's 8 selftests, parses the 8051 `.kicad_sch` sample
 //      with KiCad's own S-expression parser and computes an initial SEG result;
-//   3. a real pointer drag on the canvas endpoint is posted to the Worker and
+//   3. the same Worker lazily loads autoeda_engine.wasm, instantiates and
+//      updates a real KiCad TITLE_BLOCK + PAGE_INFO through ae_command_json,
+//      and returns both success and unified error envelopes;
+//   4. a real pointer drag on the canvas endpoint is posted to the Worker and
 //      the returned geometry flips from intersecting to separated.
 
 import { spawn } from 'node:child_process'
@@ -169,16 +172,21 @@ try {
         selftest: state.selftest,
         parser: state.parser,
         geomResult: state.geomResult,
+        engine: state.engine,
+        document: state.document,
+        errorEnvelope: state.errorEnvelope,
         statusText: text('autoeda-status'),
         declarationText: text('autoeda-declaration'),
         selftestText: text('autoeda-selftest-summary'),
         parserText: text('autoeda-parser-summary'),
         hitText: text('autoeda-hit'),
         distanceText: text('autoeda-distance'),
+        documentText: text('autoeda-document'),
         hasCanvas: Boolean(document.getElementById('autoeda-scene')),
       }
     })()`)
-    if (snapshot?.ready && snapshot.declaration && snapshot.selftest && snapshot.parser && snapshot.geomResult) break
+    if (snapshot?.ready && snapshot.declaration && snapshot.selftest && snapshot.parser && snapshot.geomResult &&
+        snapshot.engine && snapshot.document && snapshot.errorEnvelope) break
     if (snapshot?.error) break
   }
 
@@ -196,6 +204,9 @@ try {
   console.log('selftest : ' + snapshot.selftestText + ' (' + snapshot.selftest.tests.map((item) => (item.pass ? '✓' : '✗') + ' ' + item.name).join(', ') + ')')
   console.log('parser   : ' + snapshot.parserText + ' root=' + snapshot.parser.root + ' nodes=' + snapshot.parser.nodes + ' lists=' + snapshot.parser.lists + ' symbols=' + snapshot.parser.symbols + ' maxDepth=' + snapshot.parser.maxDepth)
   console.log('initial  : ' + JSON.stringify(snapshot.geomResult) + ' canvas=' + snapshot.hasCanvas + ' hitText=' + snapshot.hitText + ' distanceText=' + snapshot.distanceText)
+  console.log('engine   : ' + JSON.stringify(snapshot.engine))
+  console.log('document : ' + JSON.stringify(snapshot.document))
+  console.log('errorEnv : ' + JSON.stringify(snapshot.errorEnvelope))
 
   check('workbench reached ready state', snapshot.ready === true, snapshot.statusText)
   check('engine declaration pins Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1',
@@ -212,6 +223,33 @@ try {
   const initial = snapshot.geomResult
   check('initial SEG::Intersect hit at [85,72]', initial.intersects === true && Array.isArray(initial.hit) && initial.hit[0] === 85 && initial.hit[1] === 72, JSON.stringify(initial))
   check('initial SEG::Distance is 0', initial.distance === 0, 'distance=' + initial.distance)
+
+  check('autoeda_engine.info reports the real KiCad document-object ABI',
+    snapshot.engine.abi === 1 && snapshot.engine.core === 'kicad-cpp' &&
+    snapshot.engine.documentClass === 'KICAD_TITLE_BLOCK+PAGE_INFO' &&
+    Array.isArray(snapshot.engine.commands) && snapshot.engine.commands.includes('document.set'),
+    JSON.stringify(snapshot.engine))
+  check('Worker instantiated and read/wrote a real KiCad TITLE_BLOCK + PAGE_INFO',
+    snapshot.document.object === 'KICAD_TITLE_BLOCK' &&
+    snapshot.document.page?.object === 'KICAD_PAGE_INFO' &&
+    snapshot.document.title === '8051 最小系统' &&
+    snapshot.document.revision === 'A' && snapshot.document.company === 'AutoEDA x DSH' &&
+    snapshot.document.page.paper === 'A4' && snapshot.document.page.portrait === false &&
+    Math.abs(snapshot.document.page.widthMm - 297.0022) < 0.05 &&
+    Math.abs(snapshot.document.page.heightMm - 210.0072) < 0.05 &&
+    JSON.stringify(snapshot.document.comments) === JSON.stringify(['generated in browser', 'KiCad TITLE_BLOCK / PAGE_INFO']),
+    JSON.stringify(snapshot.document))
+  check('unknown command returned the unified failure envelope',
+    snapshot.errorEnvelope.id === 'boot-unknown-command' && snapshot.errorEnvelope.cmd === 'no.such.command' &&
+    snapshot.errorEnvelope.ok === false && snapshot.errorEnvelope.error?.code === 'unknown_command' &&
+    typeof snapshot.errorEnvelope.error?.message === 'string' && snapshot.errorEnvelope.error.message.length > 0 &&
+    !('result' in snapshot.errorEnvelope), JSON.stringify(snapshot.errorEnvelope))
+  check('engine document card is rendered by React',
+    snapshot.documentText.includes('autoeda_engine · KiCad 文档对象') &&
+    snapshot.documentText.includes('8051 最小系统') &&
+    snapshot.documentText.includes('A4 · landscape') &&
+    snapshot.documentText.includes('error envelope OK') &&
+    snapshot.documentText.includes('unknown_command'), snapshot.documentText.slice(0, 320))
 
   // 3. Real pointer drag: endpoint A (20,30) -> (95,130).
   await evaluate(`document.getElementById('autoeda-scene').scrollIntoView({ block: 'center' })`)

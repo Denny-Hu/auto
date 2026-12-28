@@ -1,9 +1,10 @@
 // DSH-hosted kicad-wasm M1 worker (KiCad sexpr + kimath geometry).
 //
-// Classic worker: pulls in dist/kicad_wasm.js (Emscripten MODULARIZE factory) and
-// exposes the JSON command bus: { id, cmd, ...payload }.
+// Classic worker: pulls in kicad_wasm.js (M0/M1) and, lazily, autoeda_engine.js
+// (KiCad document object command bus). Outer messages keep { id, cmd, ...payload }.
 
 let modulePromise = null;
+let engineModulePromise = null;
 
 async function getModule() {
   if (!modulePromise) {
@@ -15,6 +16,18 @@ async function getModule() {
     });
   }
   return modulePromise;
+}
+
+async function getEngineModule() {
+  if (!engineModulePromise) {
+    if (typeof self.createAutoedaEngine !== 'function') {
+      importScripts('./autoeda_engine.js');
+    }
+    engineModulePromise = self.createAutoedaEngine({
+      locateFile: (file) => new URL('./' + file, self.location.href).href,
+    });
+  }
+  return engineModulePromise;
 }
 
 const handlers = {
@@ -66,6 +79,13 @@ const handlers = {
        Number(msg.ex) | 0, Number(msg.ey) | 0],
     ));
   },
+  async 'engine.command'(mod, msg) {
+    const engine = await getEngineModule();
+    const request = msg.request === undefined ? {} : msg.request;
+    const text = typeof request === 'string' ? request : JSON.stringify(request);
+    return JSON.parse(engine.ccall('ae_command_json', 'string', ['string'], [text]));
+  },
+
   'sexpr.parse'(mod, msg) {
     const handle = mod.ccall('kw_sexpr_parse', 'number', ['string'], [msg.text]);
 

@@ -1,0 +1,11 @@
+✔ version declaration pins the supported build inputs (0.5593ms)
+✔ build preflight rejects an Emscripten SDK that differs from the declaration (51.2428ms)
+✔ build preflight accepts an SDK that matches the declaration (46.4662ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 166.2764

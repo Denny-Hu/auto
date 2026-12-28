@@ -24,12 +24,12 @@
 | KiCad 源码镜像 | `kicad-source/`（git 子模块） | `10.0.5`，`18fb9289ff0efdca53c0352ed81a0973f0a6b58c` |
 | DSH × KiCad 插件 | `dsh-autoeda/` | `@auto/dsh-autoeda` 0.1.0 |
 | WASM 诊断切片（M1） | `kicad-wasm/` | 0.2.0 / M1（KiCad `libs/sexpr` + `libs/kimath`） |
-| 独立 WASM 引擎（Issue #2 骨架） | `autoeda-engine/` | engine 0.1.0 / ABI 1；Emscripten `7.0.5`；KiCad `10.0.5` |
+| 独立 WASM 引擎（文档对象命令总线） | `autoeda-engine/` | engine 0.1.0 / ABI 1；Emscripten `7.0.5`；KiCad `10.0.5` |
 
 两个上游都以子模块引用，不改写其源码。现有 `dsh-autoeda` 插件运行期调用本机已安装的 `kicad-cli`
 和 KiCad 符号库；`kicad-wasm/` 用 Emscripten 把选定的 KiCad C++ 源文件编译为浏览器 WASM
 （当前 M1：`libs/sexpr` + `libs/kimath`），并用 headless `wxshim` 替代 wx GUI。新的
-`autoeda-engine/` 是独立 WASM 模块与预构建交付骨架，`versions.json` 是声明式版本事实源，
+`autoeda-engine/` 是独立的 WASM 引擎模块与预构建交付包，`versions.json` 是声明式版本事实源，
 `dsh-autoeda/prebuilt/autoeda-engine/` 随 DSH 插件直接交付，终端用户无需安装 Emscripten 或 KiCad。
 
 ## 目录
@@ -85,6 +85,15 @@ React 工作台启动时读取并严格核对 `engine 0.1.0` 等声明。原有 
 刷新），因此 `npm pack` 解包后的插件不依赖仓库 checkout 即可加载 Worker/WASM。GPL-3.0-or-later 文本、
 KiCad 第三方许可声明与 Emscripten 许可随包交付。
 证据见 [`docs/wasm-milestones/2026-12-28-wasm-build/`](docs/wasm-milestones/2026-12-28-wasm-build/README.md)。
+
+**Issue #3：真实 KiCad 文档对象与统一命令总线（2026-12-28）**：`autoeda_engine.wasm`（159,926 B）新增
+`ae_command_json()` 统一 JSON 命令信封与 `engine.info` / `document.create` / `document.get` /
+`document.set` 命令。Worker 懒加载引擎，在 Web Worker 中实例化 KiCad `TITLE_BLOCK` + `PAGE_INFO`，
+完成标题、日期、版本、公司、注释、纸张与方向读写；非法更新返回统一 `error` 信封并保持原有状态。
+`kicad_wasm.wasm` 保持 M0/M1 诊断用途不变；`kicad-source/` 上游零改动，新代码仅位于
+`autoeda-engine/src/api/` 与 `autoeda-engine/src/compat/`。真实 DSH `0.4.0-rc.1` Web profile +
+无头 Chrome 冒烟 **PASS（exit 0）**，证据见
+[`docs/wasm-milestones/2026-12-28-autoeda-engine/`](docs/wasm-milestones/2026-12-28-autoeda-engine/README.md)。
 
 本机查看：
 
@@ -244,8 +253,9 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 - Node 插件：**19 passed**（新增 `prebuilt/kicad-wasm` 自包含资源、`AUTOEDA_WASM_DIR` 覆盖、路由
   503/headers、`engine 0.1.0` 严格核对，以及 `npm pack` 解包后无 checkout 的端到端路由测试）
 - `autoeda-engine` preflight：**3 passed**；`build.mjs --clean --publish` PASS；`smoke-node.mjs` 与
-  `smoke-node.mjs --prebuilt` 均 PASS（WASM 17,023 B、ABI 1、KiCad `SEG::Distance` 25/25、Emscripten
-  `7.0.5` 字符串不在 WASM 中、三份许可文件随包）
+  `smoke-node.mjs --prebuilt` 均 PASS（WASM 159,926 B、ABI 1、KiCad `SEG::Distance` 25/25、
+  `engine.info` 与 `document.create/set/get` 信封、失败原子性、Emscripten `7.0.5` 字符串不在 WASM
+  中、三份许可文件随包）
 - `kicad-wasm` 预构建交付：`build.ps1 -Publish` 实测 PASS（`kicad_wasm.js` 13,022 B /
   `kicad_wasm.wasm` 291,866 B 与 8051 样例再发布后哈希不变）；`npm pack` 解包的插件在无
   `kicad-wasm/` checkout 时仍可通过同源路由返回 `kicad_wasm.js/.wasm`、`sample.kicad_sch`、
@@ -267,15 +277,22 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
   冒烟 **PASS（exit 0）**；工作台读取 `/autoeda-wasm/versions.json`，页面显示
   `Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1`，M0/M1 回归保持通过；原始输出与截图见
   [`docs/wasm-milestones/2026-12-28-wasm-build/`](docs/wasm-milestones/2026-12-28-wasm-build/README.md)
+- Issue #3 DSH Web + Worker + `autoeda_engine.wasm`（2026-12-28）：真实 DSH `0.4.0-rc.1` Web
+  profile + 无头 Chrome 冒烟 **PASS（exit 0）**；Worker 懒加载独立引擎并读写真实 KiCad
+  `TITLE_BLOCK + PAGE_INFO`（`8051 最小系统`、A4 横向、两个 comments），未知命令返回统一
+  `unknown_command` 失败信封，React 文档卡片与 M0/M1 拖拽回归均通过；原始输出与截图见
+  [`docs/wasm-milestones/2026-12-28-autoeda-engine/`](docs/wasm-milestones/2026-12-28-autoeda-engine/README.md)
 - 渐进生成真实演示（KiCad 10.0.5，`eeschema.exe` PID `1564`，HWND `1643982`）：8051 最小系统
   4 个阶段全部 `refreshed`（4 次 Revert 整图重载），最终 ERC 0 error / 0 warning，耗时约 38.2 s；
   四阶段真实窗口截图拼版见 `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）；
   原始事件流、逐事件时间线与截图归档在 [`docs/demo-runs/2026-12-27-8051-progressive/`](docs/demo-runs/2026-12-27-8051-progressive/README.md)
 
 验证边界：已验证插件加载、工具注册、真实 KiCad 工具执行，以及 Windows 上对真实 `eeschema.exe`
-窗口的四阶段刷新；浏览器端已验证 M0 解析器、M1 几何切片及 DSH React slot/Worker/WASM 链路，
-但尚未接入 ERC/DRC、PCB/封装/Gerber 或 three.js 3D。未使用真实 LLM 凭据运行“模型自行发起完整
-工具调用”的会话，未实现逐导线动画、PCB 自动布局布线或电路仿真。
+窗口的四阶段刷新；浏览器端已验证 M0 解析器、M1 几何切片、DSH React slot/Worker/双 WASM 链路，
+以及 `autoeda_engine` 对真实 KiCad `TITLE_BLOCK + PAGE_INFO` 的读写与错误信封。当前文档对象不等于
+完整 Eeschema `SCHEMATIC` / `SCH_SCREEN`，尚未接入原理图序列化、ERC/DRC、PCB/封装/Gerber 或
+three.js 3D。未使用真实 LLM 凭据运行“模型自行发起完整工具调用”的会话，未实现逐导线动画、
+PCB 自动布局布线或电路仿真。
 
 ## 许可与第三方代码
 

@@ -1,0 +1,40 @@
+artifact : C:\Users\user1\orca\projects\auto\autoeda-engine\dist
+declared : engine=0.1.0 emscripten=7.0.5 kicad=10.0.5
+  [PASS] Emscripten declaration is pinned to 7.0.5 — 7.0.5
+  [PASS] KiCad declaration is pinned to 10.0.5 — 10.0.5
+  [PASS] engine version is declared — 0.1.0
+  [PASS] license declaration is GPL-3.0-or-later — GPL-3.0-or-later
+  [PASS] artifact name is autoeda_engine.wasm — autoeda_engine.wasm
+  [PASS] loader name is autoeda_engine.js — autoeda_engine.js
+  [PASS] ABI declaration matches — 1
+  [PASS] loader is present — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\autoeda_engine.js
+  [PASS] WASM artifact is present — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\autoeda_engine.wasm
+  [PASS] loader exports createAutoedaEngine
+  [PASS] WASM artifact is non-empty — 159926 bytes
+  [PASS] artifact directory marks the UMD loader as CommonJS — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\package.json
+  [PASS] Emscripten version is not compiled into the WASM binary — absent
+  [PASS] GPL-3.0-or-later license text is shipped — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\LICENSE-GPL-3.0-or-later
+  [PASS] KiCad third-party license notices are shipped — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\THIRD_PARTY_LICENSES.md
+  [PASS] Emscripten license text is shipped — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\LICENSE-EMSCRIPTEN
+probe    : {"ok":true,"abi":1,"core":"kicad-cpp","selftest":{"name":"seg.point_distance","expected":25,"actual":25,"pass":true}}
+  [PASS] WASM reports ABI 1 — 1
+  [PASS] WASM probe came from KiCad C++ — kicad-cpp
+  [PASS] KiCad SEG distance check passes (25) — {"name":"seg.point_distance","expected":25,"actual":25,"pass":true}
+info     : {"cmd":"engine.info","id":"smoke-info","ok":true,"result":{"abi":1,"commands":["engine.info","document.create","document.get","document.set"],"core":"kicad-cpp","documentClass":"KICAD_TITLE_BLOCK+PAGE_INFO"}}
+  [PASS] engine.info returns the unified command envelope — {"cmd":"engine.info","id":"smoke-info","ok":true,"result":{"abi":1,"commands":["engine.info","document.create","document.get","document.set"],"core":"kicad-cpp","documentClass":"KICAD_TITLE_BLOCK+PAGE_INFO"}}
+error    : {"cmd":"no.such.command","error":{"code":"unknown_command","message":"unknown command: no.such.command"},"id":"smoke-error","ok":false}
+  [PASS] unknown command returns a matching error envelope — {"cmd":"no.such.command","error":{"code":"unknown_command","message":"unknown command: no.such.command"},"id":"smoke-error","ok":false}
+malformed: {"error":{"code":"invalid_json","message":"request must be a valid JSON object"},"id":null,"ok":false}
+  [PASS] malformed JSON returns an invalid_json error envelope — {"error":{"code":"invalid_json","message":"request must be a valid JSON object"},"id":null,"ok":false}
+created  : {"cmd":"document.create","id":"doc-create","ok":true,"result":{"comments":[],"company":"","date":"","object":"KICAD_TITLE_BLOCK","page":{"heightMm":210.00719999999998,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":false,"widthMm":297.0022},"revision":"","title":""}}
+  [PASS] document.create instantiates real KiCad TITLE_BLOCK + PAGE_INFO — {"cmd":"document.create","id":"doc-create","ok":true,"result":{"comments":[],"company":"","date":"","object":"KICAD_TITLE_BLOCK","page":{"heightMm":210.00719999999998,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":false,"widthMm":297.0022},"revision":"","title":""}}
+changed  : {"cmd":"document.set","id":"doc-set","ok":true,"result":{"comments":["generated in browser","KiCad TITLE_BLOCK / PAGE_INFO"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":297.0022,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":true,"widthMm":210.00719999999998},"revision":"A","title":"8051 最小系统"}}
+  [PASS] document.set writes title block attributes through KiCad objects — {"cmd":"document.set","id":"doc-set","ok":true,"result":{"comments":["generated in browser","KiCad TITLE_BLOCK / PAGE_INFO"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":297.0022,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":true,"widthMm":210.00719999999998},"revision":"A","title":"8051 最小系统"}}
+got      : {"cmd":"document.get","id":"doc-get","ok":true,"result":{"comments":["generated in browser","KiCad TITLE_BLOCK / PAGE_INFO"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":297.0022,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":true,"widthMm":210.00719999999998},"revision":"A","title":"8051 最小系统"}}
+  [PASS] document.get reads back the same KiCad object state — {"cmd":"document.get","id":"doc-get","ok":true,"result":{"comments":["generated in browser","KiCad TITLE_BLOCK / PAGE_INFO"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":297.0022,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":true,"widthMm":210.00719999999998},"revision":"A","title":"8051 最小系统"}}
+comments : {"cmd":"document.set","id":"doc-comments-only","ok":true,"result":{"comments":["comments only"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":297.0022,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":true,"widthMm":210.00719999999998},"revision":"A","title":"8051 最小系统"}}
+  [PASS] comments-only document.set preserves other title block fields — {"cmd":"document.set","id":"doc-comments-only","ok":true,"result":{"comments":["comments only"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":297.0022,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":true,"widthMm":210.00719999999998},"revision":"A","title":"8051 最小系统"}}
+badPaper : {"cmd":"document.set","error":{"code":"invalid_field","message":"unknown paper size: NO_SUCH_PAPER"},"id":"doc-bad-paper","ok":false}
+  [PASS] invalid document field returns an invalid_field error envelope — {"cmd":"document.set","error":{"code":"invalid_field","message":"unknown paper size: NO_SUCH_PAPER"},"id":"doc-bad-paper","ok":false}
+  [PASS] failed document.set is atomic and preserves prior state — {"cmd":"document.get","id":"doc-after-bad","ok":true,"result":{"comments":["comments only"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":297.0022,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":true,"widthMm":210.00719999999998},"revision":"A","title":"8051 最小系统"}}
+autoeda-engine smoke: PASS

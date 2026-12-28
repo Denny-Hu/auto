@@ -43,8 +43,8 @@ message( STATUS "AutoEDA engine ${AUTOEDA_DECLARED_ENGINE} (ABI ${AUTOEDA_DECLAR
 set( AUTOEDA_ENGINE_DIST "${CMAKE_CURRENT_SOURCE_DIR}/dist" )
 set( CMAKE_RUNTIME_OUTPUT_DIRECTORY "${AUTOEDA_ENGINE_DIST}" )
 
-# Build adapter + a minimal real KiCad kimath slice. Later milestones extend the
-# adapter API; KiCad upstream sources remain unchanged.
+# Build adapter + the real KiCad common slice used by the document-object
+# command bus and kimath probe. KiCad upstream sources remain unchanged.
 add_executable( autoeda_engine
     "${KICAD_SOURCE}/libs/kimath/src/math/vector2.cpp"
     "${KICAD_SOURCE}/libs/kimath/src/math/util.cpp"
@@ -52,14 +52,28 @@ add_executable( autoeda_engine
     "${KICAD_SOURCE}/libs/kimath/src/geometry/seg.cpp"
     "${KICAD_SOURCE}/libs/kimath/src/geometry/line.cpp"
     "${KICAD_SOURCE}/libs/kimath/src/trigo.cpp"
+    "${KICAD_SOURCE}/common/page_info.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/api/engine_api.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/api/command_bus.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/compat/compat.cpp"
 )
 
 target_include_directories( autoeda_engine PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/compat"
     "${CMAKE_CURRENT_SOURCE_DIR}/../kicad-wasm/src/wxshim"
     "${KICAD_SOURCE}/libs/kimath/include"
     "${KICAD_SOURCE}/include"
+    "${KICAD_SOURCE}/libs/core/include"
     "${KICAD_SOURCE}/thirdparty/fmt/include"
+    "${KICAD_SOURCE}/thirdparty/magic_enum/magic_enum"
+    "${KICAD_SOURCE}/thirdparty/nlohmann_json"
+)
+
+set_source_files_properties(
+    "${KICAD_SOURCE}/common/page_info.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/api/command_bus.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/compat/compat.cpp"
+    PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/compat/ae_wx_prelude.h"
 )
 
 target_compile_definitions( autoeda_engine PRIVATE FMT_HEADER_ONLY=1 )
@@ -81,6 +95,6 @@ target_link_options( autoeda_engine PRIVATE
     -sENVIRONMENT=web,worker,node
     -sALLOW_MEMORY_GROWTH=1
     -sSTACK_SIZE=1048576
-    -sEXPORTED_FUNCTIONS=_ae_engine_abi,_ae_engine_probe_json,_malloc,_free
+    -sEXPORTED_FUNCTIONS=_ae_engine_abi,_ae_engine_probe_json,_ae_command_json,_malloc,_free
     -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8,HEAPU8
 )

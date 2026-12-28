@@ -254,6 +254,15 @@ window.__ModuleLoader__.load({
       var parserState = React.useState(null)
       var parser = parserState[0]
       var setParser = parserState[1]
+      var engineInfoState = React.useState(null)
+      var engineInfo = engineInfoState[0]
+      var setEngineInfo = engineInfoState[1]
+      var engineDocumentState = React.useState(null)
+      var engineDocument = engineDocumentState[0]
+      var setEngineDocument = engineDocumentState[1]
+      var errorEnvelopeState = React.useState(null)
+      var errorEnvelope = errorEnvelopeState[0]
+      var setErrorEnvelope = errorEnvelopeState[1]
       var segmentsState = React.useState(INITIAL_SEGMENTS)
       var segments = segmentsState[0]
       var setSegments = segmentsState[1]
@@ -355,7 +364,46 @@ window.__ModuleLoader__.load({
             var geometry = await rpc('geometry.segIntersect', geometryRequest(INITIAL_SEGMENTS))
             if (disposed) return
             setGeomResult(geometry)
-            setBoot({ phase: 'ready', status: '运行中 · Worker / WASM / React slot 已连通', error: null })
+            setBoot({ phase: 'engine', status: '实例化 autoeda_engine.wasm 的 KiCad 文档对象…', error: null })
+
+            var infoEnvelope = await rpc('engine.command', {
+              request: { id: 'boot-engine-info', cmd: 'engine.info' },
+            })
+            if (disposed) return
+            if (!infoEnvelope || infoEnvelope.ok !== true) throw new Error('engine.info failed')
+            setEngineInfo(infoEnvelope.result)
+
+            var createEnvelope = await rpc('engine.command', {
+              request: { id: 'boot-document-create', cmd: 'document.create' },
+            })
+            if (disposed) return
+            if (!createEnvelope || createEnvelope.ok !== true) throw new Error('document.create failed')
+
+            var setEnvelope = await rpc('engine.command', {
+              request: {
+                id: 'boot-document-set', cmd: 'document.set',
+                title: '8051 最小系统', date: '2026-12-28', revision: 'A',
+                company: 'AutoEDA x DSH',
+                comments: ['generated in browser', 'KiCad TITLE_BLOCK / PAGE_INFO'],
+                paper: 'A4', portrait: false,
+              },
+            })
+            if (disposed) return
+            if (!setEnvelope || setEnvelope.ok !== true) throw new Error('document.set failed')
+
+            var documentEnvelope = await rpc('engine.command', {
+              request: { id: 'boot-document-get', cmd: 'document.get' },
+            })
+            if (disposed) return
+            if (!documentEnvelope || documentEnvelope.ok !== true) throw new Error('document.get failed')
+            setEngineDocument(documentEnvelope.result)
+
+            var rejectedEnvelope = await rpc('engine.command', {
+              request: { id: 'boot-unknown-command', cmd: 'no.such.command' },
+            })
+            if (disposed) return
+            setErrorEnvelope(rejectedEnvelope)
+            setBoot({ phase: 'ready', status: '运行中 · Worker / WASM / autoeda_engine / React slot 已连通', error: null })
           } catch (error) {
             if (!disposed) {
               setBoot({ phase: 'error', status: 'WASM 工作台启动失败', error: String((error && error.message) || error) })
@@ -409,8 +457,11 @@ window.__ModuleLoader__.load({
           parser: parser,
           geomResult: geomResult,
           segments: segments,
+          engine: engineInfo,
+          document: engineDocument,
+          errorEnvelope: errorEnvelope,
         }
-      }, [boot, declaration, ping, selftest, parser, geomResult, segments])
+      }, [boot, declaration, ping, selftest, parser, geomResult, segments, engineInfo, engineDocument, errorEnvelope])
 
       React.useEffect(function () {
         return function () { delete window.__autoeda }
@@ -671,6 +722,9 @@ window.__ModuleLoader__.load({
         setPing(null)
         setSelftest(null)
         setParser(null)
+        setEngineInfo(null)
+        setEngineDocument(null)
+        setErrorEnvelope(null)
         setGeomResult(null)
         setSegments(INITIAL_SEGMENTS)
         setDrag(null)
@@ -689,6 +743,17 @@ window.__ModuleLoader__.load({
       var parserSummary = parser
         ? String(parser.root) + ' · ' + formatNumber(parser.nodes) + ' nodes'
         : '等待 KiCad sexpr 解析…'
+      var engineDocumentTitle = engineDocument ? (engineDocument.title || '(untitled)') : '—'
+      var enginePaperText = engineDocument && engineDocument.page
+        ? engineDocument.page.paper + (engineDocument.page.portrait ? ' · portrait' : ' · landscape')
+        : '—'
+      var enginePageSizeText = engineDocument && engineDocument.page
+        ? Math.round(engineDocument.page.widthMm) + ' × ' + Math.round(engineDocument.page.heightMm) + ' mm'
+        : '—'
+      var engineErrorCode = errorEnvelope && errorEnvelope.ok === false && errorEnvelope.error
+        ? errorEnvelope.error.code
+        : (errorEnvelope ? 'unexpected success' : '—')
+      var engineErrorMessage = errorEnvelope && errorEnvelope.error ? errorEnvelope.error.message : ''
       return h('section', { id: 'autoeda-workbench', className: 'ax-shell', 'data-testid': 'autoeda-workbench' },
         h('style', null, CSS),
         h('div', { className: 'ax-inner' },
@@ -794,6 +859,36 @@ window.__ModuleLoader__.load({
                         }),
                       ),
                     ),
+              ),
+
+              h('article', { className: 'ax-card', id: 'autoeda-document', 'data-testid': 'autoeda-document' },
+                h('div', { className: 'ax-card-head' },
+                  h('div', null,
+                    h('h2', { className: 'ax-card-title' }, 'autoeda_engine · KiCad 文档对象'),
+                    h('div', { className: 'ax-card-kicker' }, 'ae_command_json · TITLE_BLOCK + PAGE_INFO · unified JSON envelope'),
+                  ),
+                  h('div', { className: 'ax-chips' },
+                    h('span', { className: 'ax-chip accent' }, engineInfo ? 'ABI ' + engineInfo.abi : 'WAITING'),
+                    h('span', { className: 'ax-chip' }, errorEnvelope && errorEnvelope.ok === false ? 'error envelope OK' : 'command bus'),
+                  ),
+                ),
+                h('div', { className: 'ax-stat-grid' },
+                  h('div', { className: 'ax-stat' }, h('span', { className: 'ax-stat-label' }, 'title'), h('strong', { className: 'ax-stat-value' }, engineDocumentTitle)),
+                  h('div', { className: 'ax-stat' }, h('span', { className: 'ax-stat-label' }, 'revision'), h('strong', { className: 'ax-stat-value' }, engineDocument ? engineDocument.revision : '—')),
+                  h('div', { className: 'ax-stat' }, h('span', { className: 'ax-stat-label' }, 'company'), h('strong', { className: 'ax-stat-value' }, engineDocument ? engineDocument.company : '—')),
+                  h('div', { className: 'ax-stat' }, h('span', { className: 'ax-stat-label' }, 'paper'), h('strong', { className: 'ax-stat-value' }, enginePaperText)),
+                  h('div', { className: 'ax-stat' }, h('span', { className: 'ax-stat-label' }, 'page size'), h('strong', { className: 'ax-stat-value' }, enginePageSizeText)),
+                  h('div', { className: 'ax-stat' }, h('span', { className: 'ax-stat-label' }, 'rejected command'), h('strong', { className: 'ax-stat-value' }, engineErrorCode)),
+                ),
+                h('div', { className: 'ax-sample-row' },
+                  (engineDocument && Array.isArray(engineDocument.comments) ? engineDocument.comments : []).map(function (comment, index) {
+                    return h('span', { key: 'engine-comment-' + index, className: 'ax-chip' }, comment)
+                  }),
+                  h('span', { className: 'ax-chip' }, engineInfo ? String(engineInfo.commands.length) + ' commands' : '—'),
+                ),
+                h('div', { className: 'ax-sample-note' },
+                  'document.create / document.set / document.get 通过 Worker 调用 autoeda_engine.wasm 的真实 KiCad TITLE_BLOCK 与 PAGE_INFO；故意发送未知命令得到统一失败信封：' + engineErrorCode + (engineErrorMessage ? ' — ' + engineErrorMessage : '') + '。',
+                ),
               ),
 
               h('article', { className: 'ax-card' },

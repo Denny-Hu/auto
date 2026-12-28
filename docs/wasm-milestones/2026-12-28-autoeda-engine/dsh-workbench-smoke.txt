@@ -1,0 +1,28 @@
+dsh web  : http://127.0.0.1:8780 (token redacted)
+  [PASS] sidebar entry "EDA 工作台" registered by slot — EDA 工作台
+status   : 运行中 · Worker / WASM / autoeda_engine / React slot 已连通
+declared : Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1
+ping     : {"pong":true,"version":"kicad-wasm 0.2.0 / M1 sexpr+kimath (KiCad 10.0.5, Emscripten 7.0.5)"}
+selftest : 8 / 8 PASS (✓ seg.intersection, ✓ seg.point_distance, ✓ seg.nearest_point, ✓ seg.segment_distance, ✓ line.segment_intersection, ✓ rotate.90deg, ✓ arc.center_through_3_points, ✓ angle.normalize180)
+parser   : kicad_sch · 15,893 nodes root=kicad_sch nodes=15893 lists=5108 symbols=6501 maxDepth=9
+initial  : {"ok":true,"intersects":true,"hit":[85,72],"distance":0} canvas=true hitText=(85, 72) distanceText=0
+engine   : {"abi":1,"commands":["engine.info","document.create","document.get","document.set"],"core":"kicad-cpp","documentClass":"KICAD_TITLE_BLOCK+PAGE_INFO"}
+document : {"comments":["generated in browser","KiCad TITLE_BLOCK / PAGE_INFO"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":210.00719999999998,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":false,"widthMm":297.0022},"revision":"A","title":"8051 最小系统"}
+errorEnv : {"cmd":"no.such.command","error":{"code":"unknown_command","message":"unknown command: no.such.command"},"id":"boot-unknown-command","ok":false}
+  [PASS] workbench reached ready state — 运行中 · Worker / WASM / autoeda_engine / React slot 已连通
+  [PASS] engine declaration pins Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1 — {"schemaVersion":1,"engine":"0.1.0","api":1,"emscripten":"7.0.5","kicad":"10.0.5","artifact":"autoeda_engine.wasm","loader":"autoeda_engine.js","license":"GPL-3.0-or-later"}
+  [PASS] declaration is rendered in the React workbench — Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1
+  [PASS] kimath selftest 8/8 PASS — 8/8
+  [PASS] 8051 sample parsed by KiCad sexpr — root=kicad_sch nodes=15893
+  [PASS] initial SEG::Intersect hit at [85,72] — {"ok":true,"intersects":true,"hit":[85,72],"distance":0}
+  [PASS] initial SEG::Distance is 0 — distance=0
+  [PASS] autoeda_engine.info reports the real KiCad document-object ABI — {"abi":1,"commands":["engine.info","document.create","document.get","document.set"],"core":"kicad-cpp","documentClass":"KICAD_TITLE_BLOCK+PAGE_INFO"}
+  [PASS] Worker instantiated and read/wrote a real KiCad TITLE_BLOCK + PAGE_INFO — {"comments":["generated in browser","KiCad TITLE_BLOCK / PAGE_INFO"],"company":"AutoEDA x DSH","date":"2026-12-28","object":"KICAD_TITLE_BLOCK","page":{"heightMm":210.00719999999998,"object":"KICAD_PAGE_INFO","paper":"A4","portrait":false,"widthMm":297.0022},"revision":"A","title":"8051 最小系统"}
+  [PASS] unknown command returned the unified failure envelope — {"cmd":"no.such.command","error":{"code":"unknown_command","message":"unknown command: no.such.command"},"id":"boot-unknown-command","ok":false}
+  [PASS] engine document card is rendered by React — autoeda_engine · KiCad 文档对象ae_command_json · TITLE_BLOCK + PAGE_INFO · unified JSON envelopeABI 1error envelope OKtitle8051 最小系统revisionAcompanyAutoEDA x DSHpaperA4 · landscapepage size297 × 210 mmrejected commandunknown_commandgenerated in browserKiCad TITLE_BLOCK / PAGE_INFO4 commandsdocument.create / document.set / 
+dragged  : {"ok":true,"intersects":false,"hit":null,"distance":53} segA={"name":"A","color":"#58d8ff","x1":95,"y1":130,"x2":150,"y2":115} hitText=不相交 distanceText=53
+  [PASS] drag moved endpoint A to ~(95,130) — (95,130)
+  [PASS] after drag SEG::Intersect has no hit — {"ok":true,"intersects":false,"hit":null,"distance":53}
+  [PASS] after drag SEG::Distance > 0 — distance=53
+screenshot: C:\Users\user1\orca\projects\auto\docs\wasm-milestones\2026-12-28-autoeda-engine\workbench.png (512778 bytes)
+browser smoke (DSH React slot): PASS

@@ -1,0 +1,27 @@
+✔ plugin exports the Cordis identity and services (1.0386ms)
+✔ apply() registers the five KiCad tools with DSH-compatible definitions (0.7007ms)
+✔ runSidecar: doctor reports the local toolchain (675.6849ms)
+✔ runSidecar: a non-JSON request is reported as a structured autoeda error (152.1328ms)
+✔ runSidecar: a pre-aborted signal rejects with AbortError without spawning (0.3649ms)
+✔ runSidecarEvents: streams NDJSON stage events and resolves with the completed result (2004.6517ms)
+✔ runSidecarEvents: sidecar errors reject with the structured AutoedaError (154.2231ms)
+✔ runSidecarEvents: a pre-aborted signal rejects with AbortError without spawning (0.7762ms)
+✔ kicad_generate_schematic: progressive:true returns the stage timeline through the registered tool (3994.0623ms)
+✔ end-to-end through the registered tools: search -> generate -> validate -> export (13873.7773ms)
+✔ generate reports design errors and refuses to write outside the working directory (3889.4783ms)
+✔ package manifest exposes the DSH Web React client bundle (1.4472ms)
+✔ wasmAssetFor resolves only the fixed same-origin allowlist (0.9237ms)
+✔ wasmAssetFor serves bundled autoeda_engine prebuilt assets separately from kicad-wasm (0.3578ms)
+✔ packaged plugin ships self-contained kicad-wasm prebuilt assets (0.4834ms)
+✔ AUTOEDA_WASM_DIR overrides the bundled kicad-wasm root (0.7259ms)
+✔ wasm route serves engine metadata and gives an actionable 503 when prebuilt is missing (24.6562ms)
+✔ apply() registers the anonymous wasm route when DSH Web injects webServer (3.0311ms)
+✔ packed plugin ships kicad-wasm prebuilt and needs no checkout (1096.7104ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 25959.1363

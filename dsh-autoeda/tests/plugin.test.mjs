@@ -321,8 +321,14 @@ test('package manifest exposes the DSH Web React client bundle', () => {
   assert.match(client, /declaration\.kicad !== '10\.0\.5'/)
   assert.match(client, /declaration\.engine !== '0\.1\.0'/)
   assert.match(client, /id: 'autoeda-declaration'/)
+  assert.match(client, /engine\.command/)
+  assert.match(client, /id: 'autoeda-document'/)
   const worker = readFileSync(path.join(ROOT, 'lib', 'autoeda-worker.js'), 'utf8')
   assert.match(worker, /importScripts\('\.\/kicad_wasm\.js'\)/)
+  assert.match(worker, /importScripts\('\.\/autoeda_engine\.js'\)/)
+  assert.match(worker, /self\.createAutoedaEngine/)
+  assert.match(worker, /ae_command_json/)
+  assert.match(worker, /'engine\.command'/)
   assert.match(worker, /locateFile: \(file\) => new URL\('\.\/' \+ file/)
 })
 
@@ -525,6 +531,7 @@ test('packed plugin ships kicad-wasm prebuilt and needs no checkout', async (t) 
     ['/autoeda-wasm/kicad_wasm.js', 'text/javascript; charset=utf-8'],
     ['/autoeda-wasm/kicad_wasm.wasm', 'application/wasm'],
     ['/autoeda-wasm/sample.kicad_sch', 'text/plain; charset=utf-8'],
+    ['/autoeda-wasm/autoeda_engine.js', 'text/javascript; charset=utf-8'],
     ['/autoeda-wasm/autoeda_engine.wasm', 'application/wasm'],
     ['/autoeda-wasm/versions.json', 'application/json; charset=utf-8'],
   ]) {
