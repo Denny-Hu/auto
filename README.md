@@ -23,11 +23,14 @@
 | DeepSeek Harness | `deepseek-harness/`（git 子模块） | `dsh-v0.4.0-rc.1`，`a27af8b2726eccfcbdbffc1c79b5100248bb81bc` |
 | KiCad 源码镜像 | `kicad-source/`（git 子模块） | `10.0.5`，`18fb9289ff0efdca53c0352ed81a0973f0a6b58c` |
 | DSH × KiCad 插件 | `dsh-autoeda/` | `@auto/dsh-autoeda` 0.1.0 |
-| WASM 引擎（进行中） | `kicad-wasm/` | 0.2.0 / M1（KiCad `libs/sexpr` + `libs/kimath`） |
+| WASM 诊断切片（M1） | `kicad-wasm/` | 0.2.0 / M1（KiCad `libs/sexpr` + `libs/kimath`） |
+| 独立 WASM 引擎（Issue #2 骨架） | `autoeda-engine/` | engine 0.1.0 / ABI 1；Emscripten `7.0.5`；KiCad `10.0.5` |
 
 两个上游都以子模块引用，不改写其源码。现有 `dsh-autoeda` 插件运行期调用本机已安装的 `kicad-cli`
-和 KiCad 符号库；新的 `kicad-wasm/` 则用 Emscripten 把选定的 KiCad C++ 源文件编译为浏览器 WASM
-（当前 M1：`libs/sexpr` + `libs/kimath`），并用 headless `wxshim` 替代 wx GUI。
+和 KiCad 符号库；`kicad-wasm/` 用 Emscripten 把选定的 KiCad C++ 源文件编译为浏览器 WASM
+（当前 M1：`libs/sexpr` + `libs/kimath`），并用 headless `wxshim` 替代 wx GUI。新的
+`autoeda-engine/` 是独立 WASM 模块与预构建交付骨架，`versions.json` 是声明式版本事实源，
+`dsh-autoeda/prebuilt/autoeda-engine/` 随 DSH 插件直接交付，终端用户无需安装 Emscripten 或 KiCad。
 
 ## 目录
 
@@ -35,8 +38,9 @@
 auto/
 ├─ deepseek-harness/   # DeepSeek Harness 上游源码（子模块）
 ├─ kicad-source/       # KiCad 10.0.5 源码镜像（子模块）
-├─ dsh-autoeda/        # 原生 DSH 插件 + Python 硬件引擎 + 测试 + 详细文档
-├─ kicad-wasm/         # KiCad C++ 逻辑层 → Emscripten WASM 引擎（M1）
+├─ dsh-autoeda/        # 原生 DSH 插件 + Python 硬件引擎 + 预构建 WASM + 测试
+├─ kicad-wasm/         # KiCad C++ 逻辑层 → Emscripten WASM 诊断切片（M1）
+├─ autoeda-engine/     # 独立 autoeda_engine WASM 构建、版本声明与预构建发布
 ├─ docs/               # 生成链路、渐进生成、ADR、WASM 里程碑与时间流
 ├─ .gitmodules
 ├─ .gitignore
@@ -70,6 +74,14 @@ auto/
 `SEG::Intersect` 从 `[85,72]` / 距离 0 变为无交点 / 距离 53。截图见
 [`workbench.png`](docs/wasm-milestones/2026-12-28-dsh-slot/workbench.png)，完整记录见
 [`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)。
+
+**Issue #2：WASM 构建与预构建交付骨架（2026-12-28）**：新增独立 `autoeda-engine/` 模块与
+`autoeda_engine.wasm` 预构建。Emscripten 固定 `7.0.5`、KiCad 固定 `10.0.5`，两者由
+`autoeda-engine/versions.json` 声明并在 preflight 中与真实工具链/子模块核对；Emscripten 版本号只作声明，
+不编入 WASM 二进制。`node autoeda-engine\build\build.mjs --clean --publish` 一条命令重建并发布到
+`dsh-autoeda/prebuilt/autoeda-engine/`，DSH 同源路由提供 `autoeda_engine.js` / `.wasm` / `versions.json`，
+React 工作台启动时读取并核对声明。GPL-3.0-or-later 文本、KiCad 第三方许可声明与 Emscripten 许可随包交付。
+证据见 [`docs/wasm-milestones/2026-12-28-wasm-build/`](docs/wasm-milestones/2026-12-28-wasm-build/README.md)。
 
 本机查看：
 
@@ -213,6 +225,12 @@ node kicad-wasm\build\smoke-geometry.mjs
 node kicad-wasm\build\serve.mjs 8765   # 另开终端保持运行
 node kicad-wasm\build\browser-smoke-m1.mjs
 
+# 独立 autoeda_engine WASM：版本 preflight、干净构建/发布、产物冒烟
+node --test autoeda-engine\tests\preflight.test.mjs
+node autoeda-engine\build\build.mjs --clean --publish
+node autoeda-engine\build\smoke-node.mjs
+node autoeda-engine\build\smoke-node.mjs --prebuilt
+
 # DSH Web React slot 冒烟（需运行中的 DSH Web 与带 token URL；不要把 token 写进仓库）
 node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 ```
@@ -220,7 +238,10 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 提交前的本机验证结果：
 
 - Python：**46 passed**
-- Node 插件：**14 passed**
+- Node 插件：**16 passed**（新增预构建资源 allowlist、路由 503/headers 与声明核对测试）
+- `autoeda-engine` preflight：**3 passed**；`build.mjs --clean --publish` PASS；`smoke-node.mjs` 与
+  `smoke-node.mjs --prebuilt` 均 PASS（WASM 17,023 B、ABI 1、KiCad `SEG::Distance` 25/25、Emscripten
+  `7.0.5` 字符串不在 WASM 中、三份许可文件随包）
 - 真实 DSH `0.4.0-rc.1` + 临时 `DSH_HOME` + 便携 Node `24.24.0`：`dsh plugin add` 与
   `--dump-config` 成功；真实 Cordis 挂载后 5 个工具全部注册，`kicad_doctor` 返回
   `kicad-cli 10.0.5` 和 223 个符号库，卸载后注册工具数从 5 降为 0
@@ -233,7 +254,10 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 - DSH Web 原生 React slot（2026-12-28）：真实 DSH `0.4.0-rc.1` Web profile（`127.0.0.1:8780`）+
   无头 Chrome 冒烟 **PASS（exit 0）**；侧边栏 `EDA 工作台` 挂载、同源 Worker/WASM 加载、8/8
   `kimath` 自测、8051 样例 15,893 节点解析、拖拽几何变化全部通过；原始输出与截图见
-  [`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)
+  [`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)- Issue #2 DSH Web 工作台声明核对（2026-12-28）：真实 DSH `0.4.0-rc.1` Web profile + 无头 Chrome
+  冒烟 **PASS（exit 0）**；工作台读取 `/autoeda-wasm/versions.json`，页面显示
+  `Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1`，M0/M1 回归保持通过；原始输出与截图见
+  [`docs/wasm-milestones/2026-12-28-wasm-build/`](docs/wasm-milestones/2026-12-28-wasm-build/README.md)
 - 渐进生成真实演示（KiCad 10.0.5，`eeschema.exe` PID `1564`，HWND `1643982`）：8051 最小系统
   4 个阶段全部 `refreshed`（4 次 Revert 整图重载），最终 ERC 0 error / 0 warning，耗时约 38.2 s；
   四阶段真实窗口截图拼版见 `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）；
@@ -250,3 +274,6 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
   [`LuYanFCP/dsh-kicad`](https://github.com/LuYanFCP/dsh-kicad)，来源与改动见
   `dsh-autoeda/THIRD_PARTY_NOTICES.md`。
 - DeepSeek Harness：MIT；KiCad：GPL-3.0-or-later。二者通过 git 子模块引用，许可文本保留在各自目录中。
+- `dsh-autoeda/prebuilt/autoeda-engine/autoeda_engine.wasm` / `autoeda_engine.js` 是由 KiCad 10.0.5 C++
+  编译的预构建产物，按 **GPL-3.0-or-later** 分发；包内同时附带
+  `LICENSE-GPL-3.0-or-later`、`THIRD_PARTY_LICENSES.md` 与 `LICENSE-EMSCRIPTEN`。

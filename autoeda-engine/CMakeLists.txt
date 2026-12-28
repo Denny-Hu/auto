@@ -1,0 +1,86 @@
+cmake_minimum_required( VERSION 3.24 )
+
+project( autoeda-engine LANGUAGES C CXX )
+
+# Independent AutoEDA engine module. KiCad C++ stays untouched in the submodule;
+# all new code lives in this module's adapter/command layer. Emscripten is a
+# build-time tool only and its version is declared in versions.json, never
+# compiled into the WASM binary.
+
+if( NOT EMSCRIPTEN )
+    message( FATAL_ERROR "autoeda-engine must be configured with the Emscripten toolchain" )
+endif()
+
+set( AUTOEDA_VERSIONS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/versions.json" )
+file( READ "${AUTOEDA_VERSIONS_FILE}" AUTOEDA_VERSIONS_JSON )
+string( JSON AUTOEDA_DECLARED_EMSCRIPTEN GET "${AUTOEDA_VERSIONS_JSON}" emscripten )
+string( JSON AUTOEDA_DECLARED_KICAD GET "${AUTOEDA_VERSIONS_JSON}" kicad )
+string( JSON AUTOEDA_DECLARED_ENGINE GET "${AUTOEDA_VERSIONS_JSON}" engine )
+string( JSON AUTOEDA_DECLARED_API GET "${AUTOEDA_VERSIONS_JSON}" api )
+
+if( NOT "${EMSCRIPTEN_VERSION}" STREQUAL "${AUTOEDA_DECLARED_EMSCRIPTEN}" )
+    message( FATAL_ERROR "Emscripten version mismatch: declared ${AUTOEDA_DECLARED_EMSCRIPTEN}, found ${EMSCRIPTEN_VERSION}" )
+endif()
+
+if( NOT KICAD_SOURCE )
+    get_filename_component( KICAD_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../kicad-source" ABSOLUTE )
+endif()
+
+if( NOT EXISTS "${KICAD_SOURCE}/libs/sexpr/sexpr.cpp" )
+    message( FATAL_ERROR "kicad-source not found at ${KICAD_SOURCE}; run git submodule update --init kicad-source" )
+endif()
+
+file( READ "${KICAD_SOURCE}/cmake/KiCadVersion.cmake" AUTOEDA_KICAD_VERSION_SOURCE )
+string( REGEX MATCH "set\\([ \t]*KICAD_SEMANTIC_VERSION[ \t]+\"([^\"]+)\"[ \t]*\\)" _ "${AUTOEDA_KICAD_VERSION_SOURCE}" )
+set( AUTOEDA_ACTUAL_KICAD_VERSION "${CMAKE_MATCH_1}" )
+
+if( NOT "${AUTOEDA_ACTUAL_KICAD_VERSION}" STREQUAL "${AUTOEDA_DECLARED_KICAD}" )
+    message( FATAL_ERROR "KiCad source version mismatch: declared ${AUTOEDA_DECLARED_KICAD}, found ${AUTOEDA_ACTUAL_KICAD_VERSION}" )
+endif()
+
+message( STATUS "AutoEDA engine ${AUTOEDA_DECLARED_ENGINE} (ABI ${AUTOEDA_DECLARED_API}): KiCad ${AUTOEDA_ACTUAL_KICAD_VERSION}, Emscripten ${EMSCRIPTEN_VERSION}" )
+
+set( AUTOEDA_ENGINE_DIST "${CMAKE_CURRENT_SOURCE_DIR}/dist" )
+set( CMAKE_RUNTIME_OUTPUT_DIRECTORY "${AUTOEDA_ENGINE_DIST}" )
+
+# Build adapter + a minimal real KiCad kimath slice. Later milestones extend the
+# adapter API; KiCad upstream sources remain unchanged.
+add_executable( autoeda_engine
+    "${KICAD_SOURCE}/libs/kimath/src/math/vector2.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/math/util.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/geometry/eda_angle.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/geometry/seg.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/geometry/line.cpp"
+    "${KICAD_SOURCE}/libs/kimath/src/trigo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/api/engine_api.cpp"
+)
+
+target_include_directories( autoeda_engine PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../kicad-wasm/src/wxshim"
+    "${KICAD_SOURCE}/libs/kimath/include"
+    "${KICAD_SOURCE}/include"
+    "${KICAD_SOURCE}/thirdparty/fmt/include"
+)
+
+target_compile_definitions( autoeda_engine PRIVATE FMT_HEADER_ONLY=1 )
+
+target_compile_options( autoeda_engine PRIVATE
+    -std=c++20
+    -fwasm-exceptions
+    -Wall
+    -Wno-unused-function
+)
+
+set_target_properties( autoeda_engine PROPERTIES SUFFIX ".js" )
+
+target_link_options( autoeda_engine PRIVATE
+    -fwasm-exceptions
+    -O2
+    -sMODULARIZE=1
+    -sEXPORT_NAME=createAutoedaEngine
+    -sENVIRONMENT=web,worker,node
+    -sALLOW_MEMORY_GROWTH=1
+    -sSTACK_SIZE=1048576
+    -sEXPORTED_FUNCTIONS=_ae_engine_abi,_ae_engine_probe_json,_malloc,_free
+    -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8,HEAPU8
+)

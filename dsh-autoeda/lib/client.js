@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     var PANEL_ID = 'autoeda'
     var WORKER_URL = '/autoeda-wasm/worker.js'
     var SAMPLE_URL = '/autoeda-wasm/sample.kicad_sch'
+    var VERSIONS_URL = '/autoeda-wasm/versions.json'
     var WORLD_W = 180
     var WORLD_H = 140
     var PAD = 34
@@ -222,6 +223,18 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function validateDeclaration(value) {
+      var declaration = value && typeof value === 'object' ? value : {}
+      if (declaration.emscripten !== '7.0.5') throw new Error('versions.json: expected Emscripten 7.0.5, got ' + declaration.emscripten)
+      if (declaration.kicad !== '10.0.5') throw new Error('versions.json: expected KiCad 10.0.5, got ' + declaration.kicad)
+      if (declaration.api !== 1) throw new Error('versions.json: expected ABI 1, got ' + declaration.api)
+      if (declaration.artifact !== 'autoeda_engine.wasm') throw new Error('versions.json: unexpected artifact ' + declaration.artifact)
+      if (declaration.loader !== 'autoeda_engine.js') throw new Error('versions.json: unexpected loader ' + declaration.loader)
+      if (declaration.license !== 'GPL-3.0-or-later') throw new Error('versions.json: unexpected license ' + declaration.license)
+      if (typeof declaration.engine !== 'string' || !declaration.engine) throw new Error('versions.json: missing engine version')
+      return declaration
+    }
+
     function AutoedaWorkbench() {
       var bootState = React.useState({ phase: 'starting', status: '正在启动 WASM Worker…', error: null })
       var boot = bootState[0]
@@ -229,6 +242,9 @@ window.__ModuleLoader__.load({
       var revisionState = React.useState(0)
       var revision = revisionState[0]
       var setRevision = revisionState[1]
+      var declarationState = React.useState(null)
+      var declaration = declarationState[0]
+      var setDeclaration = declarationState[1]
       var pingState = React.useState(null)
       var ping = pingState[0]
       var setPing = pingState[1]
@@ -307,6 +323,13 @@ window.__ModuleLoader__.load({
 
         var start = async function () {
           try {
+            var versionsResponse = await fetch(VERSIONS_URL, { cache: 'no-store' })
+            if (!versionsResponse.ok) throw new Error('GET ' + VERSIONS_URL + ' -> HTTP ' + versionsResponse.status)
+            var declared = validateDeclaration(await versionsResponse.json())
+            if (disposed) return
+            setDeclaration(declared)
+            setBoot({ phase: 'starting', status: 'Engine declaration verified - connecting WASM Worker...', error: null })
+
             var pong = await rpc('ping', {})
             if (disposed) return
             setPing(pong)
@@ -380,13 +403,14 @@ window.__ModuleLoader__.load({
           ready: boot.phase === 'ready',
           status: boot.status,
           error: boot.error,
+          declaration: declaration,
           ping: ping,
           selftest: selftest ? { ok: selftest.ok === true, tests: tests, passed: passed, total: tests.length } : null,
           parser: parser,
           geomResult: geomResult,
           segments: segments,
         }
-      }, [boot, ping, selftest, parser, geomResult, segments])
+      }, [boot, declaration, ping, selftest, parser, geomResult, segments])
 
       React.useEffect(function () {
         return function () { delete window.__autoeda }
@@ -643,6 +667,7 @@ window.__ModuleLoader__.load({
       }
 
       var retry = function () {
+        setDeclaration(null)
         setPing(null)
         setSelftest(null)
         setParser(null)
@@ -682,6 +707,11 @@ window.__ModuleLoader__.load({
               h('div', { className: 'ax-status' + (isReady ? ' ready' : boot.phase === 'error' ? ' error' : '') },
                 h('span', { className: 'ax-pulse' }),
                 h('span', { id: 'autoeda-status', 'data-testid': 'autoeda-status' }, boot.status),
+              ),
+              h('div', { className: 'ax-version', id: 'autoeda-declaration', 'data-testid': 'autoeda-declaration' },
+                declaration
+                  ? 'Emscripten ' + declaration.emscripten + ' / KiCad ' + declaration.kicad + ' / engine ' + declaration.engine + ' / ABI ' + declaration.api
+                  : 'Engine declaration: waiting for versions.json',
               ),
               h('div', { className: 'ax-version' }, ping && ping.version ? ping.version : 'kicad-wasm · booting'),
             ),

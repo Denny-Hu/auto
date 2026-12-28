@@ -1,0 +1,23 @@
+artifact : C:\Users\user1\orca\projects\auto\autoeda-engine\dist
+declared : engine=0.1.0 emscripten=7.0.5 kicad=10.0.5
+  [PASS] Emscripten declaration is pinned to 7.0.5 — 7.0.5
+  [PASS] KiCad declaration is pinned to 10.0.5 — 10.0.5
+  [PASS] engine version is declared — 0.1.0
+  [PASS] license declaration is GPL-3.0-or-later — GPL-3.0-or-later
+  [PASS] artifact name is autoeda_engine.wasm — autoeda_engine.wasm
+  [PASS] loader name is autoeda_engine.js — autoeda_engine.js
+  [PASS] ABI declaration matches — 1
+  [PASS] loader is present — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\autoeda_engine.js
+  [PASS] WASM artifact is present — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\autoeda_engine.wasm
+  [PASS] loader exports createAutoedaEngine
+  [PASS] WASM artifact is non-empty — 17023 bytes
+  [PASS] artifact directory marks the UMD loader as CommonJS — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\package.json
+  [PASS] Emscripten version is not compiled into the WASM binary — absent
+  [PASS] GPL-3.0-or-later license text is shipped — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\LICENSE-GPL-3.0-or-later
+  [PASS] KiCad third-party license notices are shipped — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\THIRD_PARTY_LICENSES.md
+  [PASS] Emscripten license text is shipped — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\LICENSE-EMSCRIPTEN
+probe    : {"ok":true,"abi":1,"core":"kicad-cpp","selftest":{"name":"seg.point_distance","expected":25,"actual":25,"pass":true}}
+  [PASS] WASM reports ABI 1 — 1
+  [PASS] WASM probe came from KiCad C++ — kicad-cpp
+  [PASS] KiCad SEG distance check passes (25) — {"name":"seg.point_distance","expected":25,"actual":25,"pass":true}
+autoeda-engine smoke: PASS

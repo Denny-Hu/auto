@@ -164,11 +164,13 @@ try {
         ready: state.ready === true,
         status: state.status,
         error: state.error,
+        declaration: state.declaration,
         ping: state.ping,
         selftest: state.selftest,
         parser: state.parser,
         geomResult: state.geomResult,
         statusText: text('autoeda-status'),
+        declarationText: text('autoeda-declaration'),
         selftestText: text('autoeda-selftest-summary'),
         parserText: text('autoeda-parser-summary'),
         hitText: text('autoeda-hit'),
@@ -176,7 +178,7 @@ try {
         hasCanvas: Boolean(document.getElementById('autoeda-scene')),
       }
     })()`)
-    if (snapshot?.ready && snapshot.selftest && snapshot.parser && snapshot.geomResult) break
+    if (snapshot?.ready && snapshot.declaration && snapshot.selftest && snapshot.parser && snapshot.geomResult) break
     if (snapshot?.error) break
   }
 
@@ -189,12 +191,22 @@ try {
   if (!snapshot.ready) throw new Error('workbench did not reach ready state in 45s; status=' + snapshot.status)
 
   console.log('status   : ' + snapshot.statusText)
+  console.log('declared : ' + snapshot.declarationText)
   console.log('ping     : ' + JSON.stringify(snapshot.ping))
   console.log('selftest : ' + snapshot.selftestText + ' (' + snapshot.selftest.tests.map((item) => (item.pass ? '✓' : '✗') + ' ' + item.name).join(', ') + ')')
   console.log('parser   : ' + snapshot.parserText + ' root=' + snapshot.parser.root + ' nodes=' + snapshot.parser.nodes + ' lists=' + snapshot.parser.lists + ' symbols=' + snapshot.parser.symbols + ' maxDepth=' + snapshot.parser.maxDepth)
   console.log('initial  : ' + JSON.stringify(snapshot.geomResult) + ' canvas=' + snapshot.hasCanvas + ' hitText=' + snapshot.hitText + ' distanceText=' + snapshot.distanceText)
 
   check('workbench reached ready state', snapshot.ready === true, snapshot.statusText)
+  check('engine declaration pins Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1',
+    snapshot.declaration.emscripten === '7.0.5' && snapshot.declaration.kicad === '10.0.5' &&
+    snapshot.declaration.engine === '0.1.0' && snapshot.declaration.api === 1 &&
+    snapshot.declaration.artifact === 'autoeda_engine.wasm' && snapshot.declaration.loader === 'autoeda_engine.js' &&
+    snapshot.declaration.license === 'GPL-3.0-or-later',
+    JSON.stringify(snapshot.declaration))
+  check('declaration is rendered in the React workbench',
+    snapshot.declarationText.includes('Emscripten 7.0.5') && snapshot.declarationText.includes('KiCad 10.0.5') &&
+    snapshot.declarationText.includes('engine 0.1.0'), snapshot.declarationText)
   check('kimath selftest 8/8 PASS', snapshot.selftest.ok === true && snapshot.selftest.passed === 8 && snapshot.selftest.total === 8, snapshot.selftest.passed + '/' + snapshot.selftest.total)
   check('8051 sample parsed by KiCad sexpr', snapshot.parser.root === 'kicad_sch' && snapshot.parser.nodes === 15893, 'root=' + snapshot.parser.root + ' nodes=' + snapshot.parser.nodes)
   const initial = snapshot.geomResult

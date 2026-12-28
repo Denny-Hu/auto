@@ -36,6 +36,21 @@ reused from the open-source project below.
 ## DeepSeek Harness and KiCad
 
 - This repository references DeepSeek Harness (`https://github.com/deepseek-ai/deepseek-harness`, MIT) and
-  KiCad (`https://github.com/KiCad/kicad-source-mirror`, GPL-3.0-or-later) as git submodules. No source
-  files from either project are copied into `dsh-autoeda`; `kicad-cli` and the installed KiCad symbol
-  libraries are invoked as external programs/data at runtime and are not redistributed here.
+  KiCad (`https://github.com/KiCad/kicad-source-mirror`, GPL-3.0-or-later) as git submodules. No KiCad
+  source files are copied into `dsh-autoeda`; `kicad-cli` and the installed KiCad symbol libraries are
+  invoked as external programs/data at runtime.
+
+## Bundled autoeda_engine prebuilt (KiCad-derived, GPL-3.0-or-later)
+
+- `prebuilt/autoeda-engine/autoeda_engine.wasm` and `prebuilt/autoeda-engine/autoeda_engine.js` are
+  build outputs derived from KiCad 10.0.5 C++ sources (primarily `libs/kimath` and `libs/sexpr`).
+- These prebuilt artifacts are distributed under **GPL-3.0-or-later**. Their corresponding source is the
+  pinned `kicad-source` submodule together with `autoeda-engine/` and its reproducible build script.
+- The verbatim GPL license text is bundled at
+  `prebuilt/autoeda-engine/LICENSE-GPL-3.0-or-later`.
+- KiCad's upstream third-party component notices are bundled at
+  `prebuilt/autoeda-engine/THIRD_PARTY_LICENSES.md`.
+- The declared Emscripten 7.0.5 build toolchain is used under its MIT / University of Illinois NCSA
+  licenses; the verbatim notice is bundled at `prebuilt/autoeda-engine/LICENSE-EMSCRIPTEN`. The
+  Emscripten version is declarative metadata only and is not embedded in the WASM binary.
+- Build inputs and declarations are recorded in `autoeda-engine/versions.json`.

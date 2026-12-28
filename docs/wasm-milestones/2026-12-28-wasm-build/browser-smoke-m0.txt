@@ -1,0 +1,13 @@
+chrome : C:\Program Files\Google\Chrome\Application\chrome.exe
+status : 解析成功 · M1 几何自测 PASS
+out    :
+root    : kicad_sch
+nodes   : 15893  (lists 5108, symbols 6501, strings 1294, integers 809, doubles 2181)
+maxDepth: 9
+dump    : 132387 chars (KiCad SEXPR::AsString())
+elapsed : 54.5 ms
+
+--- dump 前 600 字符 ---
+(kicad_sch
+  (version 20260101)
+browser smoke: PASS

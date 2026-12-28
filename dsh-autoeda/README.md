@@ -7,7 +7,8 @@ ERC 校验 → 导出」的闭环自动设计原理图；并支持「渐进生�
 
 此外，本包还在 DSH Web 中提供一个原生 React slot 工作台：通过 `./client` 注入侧边栏入口与主面板，
 并用同源 `/autoeda-wasm` 路由加载 `kicad-wasm` 的 M0（KiCad `libs/sexpr`）与 M1（KiCad `libs/kimath`）
-切片。该工作台目前是引擎切片诊断，不是完整的 EDA UI。
+切片，以及 `prebuilt/autoeda-engine/` 的独立引擎预构建与 `versions.json` 声明。该工作台目前是引擎
+切片诊断与交付骨架，不是完整的 EDA UI。
 
 - 插件本体：`lib/index.js`（纯 ESM，无 npm 依赖，导出 Cordis 的 `name` / `inject` / `apply`）
 - Web 工作台：`lib/client.js`（手写 CJS factory，无构建步骤）+ `lib/autoeda-worker.js` + 同源资源路由
@@ -44,6 +45,7 @@ dsh-autoeda/
 ├─ lib/index.js            # Cordis 插件：注册 5 个 kicad_* 工具，spawn Python sidecar，注册 /autoeda-wasm 路由
 ├─ lib/client.js           # DSH Web React slot bundle：sidebar.panellist + main 工作台
 ├─ lib/autoeda-worker.js   # DSH 同源 Worker：importScripts kicad_wasm.js，命令总线
+├─ prebuilt/autoeda-engine/ # autoeda_engine.wasm/.js、versions.json、GPL 与第三方许可（由构建脚本发布）
 ├─ python/autoeda/         # 无第三方依赖的 Python 引擎（CLI + 设计/原理图/符号库/网表/ERC/导出）
 │  └─ kicad_gui.py         # Windows 渐进自动刷新：精确匹配 eeschema 窗口并按标签执行 Revert
 ├─ examples/led_3v3.json   # 可直接生成并 ERC 通过的示例：3.3V LED 指示灯
@@ -72,6 +74,7 @@ dsh-autoeda/
 | `AUTOEDA_KICAD_REVERT_MENU_ID` | 人工验证过的「放弃变更 / Revert」菜单项 ID 覆盖（默认按本地化文字标签匹配） |
 | `AUTOEDA_KICAD_REVERT_YES_ID` | 人工验证过的 Revert 确认按钮 ID 覆盖（默认按按钮文字匹配肯定按钮） |
 | `AUTOEDA_WASM_DIR` | DSH Web 同源路由读取 `kicad-wasm` 的根目录（默认仓库内的 `kicad-wasm/`；测试可覆盖） |
+| `AUTOEDA_ENGINE_DIR` | DSH Web 同源路由读取 `autoeda_engine` 预构建的根目录（默认包内 `prebuilt/autoeda-engine/`；测试可覆盖） |
 
 ## 安装到 DSH profile
 
@@ -98,11 +101,25 @@ dsh --profile web --dump-config   # 应出现 "# == @auto/dsh-autoeda" 这一层
 - `main` keyed slot（`key: "autoeda"`）挂载 React 工作台，显示 `SCH → PCB → PKG → Gerber` 阶段条
   （仅 SCH 标 `M0 LIVE`）、可拖拽端点的几何画布、8 项 `kimath` 自测与 8051 样例解析统计；
 - 工作台从同源 `/autoeda-wasm` 加载 `worker.js`、`kicad_wasm.js`、`kicad_wasm.wasm` 与
-  `sample.kicad_sch`。路由只服务固定 allowlist，响应 `Cache-Control: no-store`，不提供任意文件；
+  `sample.kicad_sch`。同源路由同时从包内预构建目录提供 `autoeda_engine.js`、`autoeda_engine.wasm` 与
+  `versions.json`。路由只服务固定 allowlist，成功响应带 `Cache-Control: no-store` 与
+  `X-Content-Type-Options: nosniff`，不提供任意文件；
+- 工作台启动时先 `fetch('/autoeda-wasm/versions.json', { cache: 'no-store' })`，核对 Emscripten
+  `7.0.5`、KiCad `10.0.5`、engine `0.1.0`、ABI `1`、artifact/loader 名与 GPL 许可声明，再把声明写入
+  `window.__autoeda.declaration` 并在页面 `#autoeda-declaration` 中显示；声明不匹配会使启动失败；
 - Worker 命令总线支持 `ping`、`sexpr.parse`、`geometry.selftest`、`geometry.segIntersect`、
   `geometry.segDistance`、`geometry.rotate`、`geometry.arcCenter`。
 
-前置是先构建 `kicad-wasm`（`dist/` 已被 `.gitignore` 忽略；缺少产物时路由返回 503 并提示构建）：
+`autoeda_engine` 的预构建已随本包提交，终端用户无需安装 Emscripten 或 KiCad。需要从源码重建并发布
+（需要本机 Emscripten 7.0.5 与 `kicad-source/` 子模块）时执行：
+
+```powershell
+node autoeda-engine\build\build.mjs --clean --publish
+node autoeda-engine\build\smoke-node.mjs --prebuilt
+```
+
+旧 `kicad-wasm` 诊断切片仍由下面的命令构建（`dist/` 已被 `.gitignore` 忽略；缺少产物时路由返回 503
+并提示对应构建命令）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1
@@ -312,11 +329,12 @@ NDJSON（`phase` / `stage` / `completed` / `error`），终止行之后以退出
   CLI 成功与错误协议、路径穿越拒绝、自动换大图纸/显式 A4 溢出报错，以及渐进模式的阶段顺序与统计、
   每阶段磁盘文件可重新解析、NDJSON 与进度日志、ERC 在最终快照之后执行、刷新回调失败不阻断生成、
   精确命令行路径匹配与「不认识菜单/按钮标签时不点击」的安全断言。
-- Node 侧：`node --test tests/plugin.test.mjs` → **14 passed**。覆盖 Cordis 导出形状、5 个工具的
+- Node 侧：`node --test tests/plugin.test.mjs` → **16 passed**。覆盖 Cordis 导出形状、5 个工具的
   DSH 兼容 JSON Schema、经注册工具走通 search → generate → validate → export、非法路径/非法符号/
   非法引脚报错、`runSidecarEvents` 的 NDJSON 分片解析/错误/取消、`progressive:true` 经注册工具
   返回 `stage_log`、经典模式结构保持兼容，以及 Web client bundle manifest、`wasmAssetFor` allowlist、
-  `webServer` 注入下的 `/autoeda-wasm` 路由注册。
+  `webServer` 注入下的 `/autoeda-wasm` 路由注册、`autoeda_engine` 预构建 allowlist、缺失时 503 提示、
+  元数据响应与工作台声明校验。
 - 真实 KiCad 10.0.5 渐进演示（8051 最小系统，`stage_delay_ms=2500`）：`eeschema.exe` PID `1564`、
   HWND `1643982`；4 个阶段全部 `refreshed`（`refreshed_count=4`、`failed_count=0`），最终
   `kicad-cli` ERC `0 error / 0 warning`，`elapsed_ms=38175.3`。四阶段真实窗口截图拼版见
@@ -326,6 +344,11 @@ NDJSON（`phase` / `stage` / `completed` / `error`），终止行之后以退出
   加载、`kimath` 8/8 自测、8051 样例 `root=kicad_sch / nodes=15893` 解析、真实指针拖拽后
   `SEG::Intersect` 从 `[85,72]` / 距离 0 变为 `null` / 距离 53，全部断言通过；原始输出与截图见
   [`docs/wasm-milestones/2026-12-28-dsh-slot/`](../docs/wasm-milestones/2026-12-28-dsh-slot/README.md)。
+- Issue #2 预构建交付：`autoeda-engine` preflight **3 passed**、`build.mjs --clean --publish` PASS、
+  `smoke-node.mjs` / `smoke-node.mjs --prebuilt` PASS（WASM 17,023 B、ABI 1、KiCad `SEG::Distance`
+  25/25、Emscripten `7.0.5` 不嵌入二进制、GPL/KiCad/Emscripten 许可随包）；真实 DSH Web 工作台冒烟
+  **PASS（exit 0）** 并显示 `Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1`，证据见
+  [`docs/wasm-milestones/2026-12-28-wasm-build/`](../docs/wasm-milestones/2026-12-28-wasm-build/README.md)。
 - 真实 DSH 0.4.0-rc.1 + 便携版 Node 24.24.0（临时 `DSH_HOME`）：
   - `dsh plugin --profile demo add ./dsh-autoeda` 成功，profile 的 `dsh.profile.bundles` 追加了
     `@auto/dsh-autoeda`；
@@ -367,6 +390,11 @@ python -m pytest dsh-autoeda/tests/test_autoeda.py -q
 cd dsh-autoeda
 node --test tests/plugin.test.mjs
 
+# 独立 autoeda_engine WASM 的声明、构建、预构建与冒烟（在仓库根执行）
+node --test autoeda-engine\tests\preflight.test.mjs
+node autoeda-engine\build\build.mjs --clean --publish
+node autoeda-engine\build\smoke-node.mjs --prebuilt
+
 # DSH Web React slot 冒烟（需运行中的 DSH Web 与带 token URL；不要把 token 写进仓库）
 node tests/dsh-workbench-smoke.mjs $url
 ```
@@ -380,3 +408,8 @@ node tests/dsh-workbench-smoke.mjs $url
 的渐进阶段扩展与 `cli.py` 的 NDJSON 事件流为本仓库新增。详见
 `THIRD_PARTY_NOTICES.md` 与 `LICENSE`。DeepSeek Harness（MIT）与 KiCad（GPL-3.0-or-later）以
 git 子模块形式引用，本包不复制它们的源码；运行期调用本机安装的 `kicad-cli` 与符号库。
+
+`prebuilt/autoeda-engine/autoeda_engine.wasm` 与 `autoeda_engine.js` 是由 KiCad 10.0.5 C++ 源码编译的
+预构建衍生品，按 **GPL-3.0-or-later** 随包分发。对应 GPL 原文、KiCad 第三方许可声明与 Emscripten 许可
+分别位于 `prebuilt/autoeda-engine/LICENSE-GPL-3.0-or-later`、`THIRD_PARTY_LICENSES.md` 与
+`LICENSE-EMSCRIPTEN`；详见 `THIRD_PARTY_NOTICES.md`。

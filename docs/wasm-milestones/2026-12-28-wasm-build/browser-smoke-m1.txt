@@ -1,0 +1,9 @@
+chrome  : C:\Program Files\Google\Chrome\Application\chrome.exe
+status  : 解析成功 · M1 几何自测 PASS
+checks  : 8/8 PASS
+summary : 8 / 8 PASS
+parser  : kicad_sch, nodes=15893
+initial : {"ok":true,"intersects":true,"hit":[85,72],"distance":0} (85, 72) distance=0
+dragged : {"ok":true,"intersects":false,"hit":null,"distance":53} 不相交 distance=53
+geometric pointer roundtrip: PASS
+browser smoke M1: PASS

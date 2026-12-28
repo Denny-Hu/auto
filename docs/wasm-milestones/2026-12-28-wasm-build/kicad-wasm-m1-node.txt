@@ -1,0 +1,16 @@
+wasm : kicad-wasm 0.2.0 / M1 sexpr+kimath (KiCad 10.0.5, Emscripten 7.0.5)
+checks: 8
+  PASS seg.intersection             expected=[50,50] actual=[50,50]
+  PASS seg.point_distance           expected=30 actual=30
+  PASS seg.nearest_point            expected=[40,0] actual=[40,0]
+  PASS seg.segment_distance         expected=30 actual=30
+  PASS line.segment_intersection    expected=[25,0] actual=[25,0]
+  PASS rotate.90deg                 expected=[0,-100] actual=[0,-100]
+  PASS arc.center_through_3_points  expected=[0,0] actual=[0,0]
+  PASS angle.normalize180           expected=-90 actual=-90
+dynamic intersection: {"ok":true,"intersects":true,"hit":[50,50],"distance":0}
+dynamic separation  : {"ok":true,"intersects":false,"hit":null,"distance":40}
+dynamic rotation    : {"ok":true,"input":[100,0],"degrees":90,"point":[0,-100]}
+dynamic arc center  : {"ok":true,"center":[0,0]}
+dynamic ABI: PASS
+geometry smoke: PASS

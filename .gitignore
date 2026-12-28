@@ -11,6 +11,8 @@ __pycache__/
 node_modules/
 
 # Generated autoeda artifacts
+autoeda-engine/dist/
+autoeda-engine/build/out/
 autoeda-out/
 *.kicad_prl
 

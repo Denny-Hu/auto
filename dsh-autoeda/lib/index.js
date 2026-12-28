@@ -531,22 +531,30 @@ export function wasmRoot() {
   return path.resolve(process.env.AUTOEDA_WASM_DIR || path.join(REPO_ROOT, 'kicad-wasm'))
 }
 
+/** Resolve the bundled autoeda_engine prebuilt; `AUTOEDA_ENGINE_DIR` may override it in tests. */
+export function autoedaEngineRoot() {
+  return path.resolve(process.env.AUTOEDA_ENGINE_DIR || path.join(PACKAGE_ROOT, 'prebuilt', 'autoeda-engine'))
+}
+
 // A closed allowlist keeps the anonymous route from becoming a filesystem server.
 const WASM_ASSETS = new Map([
-  ['/autoeda-wasm/worker.js', { bundledWorker: true, contentType: 'text/javascript; charset=utf-8' }],
-  ['/autoeda-wasm/kicad_wasm.js', { relativePath: 'dist/kicad_wasm.js', contentType: 'text/javascript; charset=utf-8' }],
-  ['/autoeda-wasm/kicad_wasm.wasm', { relativePath: 'dist/kicad_wasm.wasm', contentType: 'application/wasm' }],
-  ['/autoeda-wasm/sample.kicad_sch', { relativePath: 'samples/8051_min_system.kicad_sch', contentType: 'text/plain; charset=utf-8' }],
-  ['/autoeda-wasm/samples/8051_min_system.kicad_sch', { relativePath: 'samples/8051_min_system.kicad_sch', contentType: 'text/plain; charset=utf-8' }],
+  ['/autoeda-wasm/worker.js', { bundledWorker: true, delivery: 'bundled', contentType: 'text/javascript; charset=utf-8' }],
+  ['/autoeda-wasm/kicad_wasm.js', { relativePath: 'dist/kicad_wasm.js', delivery: 'kicad', contentType: 'text/javascript; charset=utf-8' }],
+  ['/autoeda-wasm/kicad_wasm.wasm', { relativePath: 'dist/kicad_wasm.wasm', delivery: 'kicad', contentType: 'application/wasm' }],
+  ['/autoeda-wasm/sample.kicad_sch', { relativePath: 'samples/8051_min_system.kicad_sch', delivery: 'kicad', contentType: 'text/plain; charset=utf-8' }],
+  ['/autoeda-wasm/samples/8051_min_system.kicad_sch', { relativePath: 'samples/8051_min_system.kicad_sch', delivery: 'kicad', contentType: 'text/plain; charset=utf-8' }],
+  ['/autoeda-wasm/autoeda_engine.js', { relativePath: 'autoeda_engine.js', delivery: 'engine', contentType: 'text/javascript; charset=utf-8' }],
+  ['/autoeda-wasm/autoeda_engine.wasm', { relativePath: 'autoeda_engine.wasm', delivery: 'engine', contentType: 'application/wasm' }],
+  ['/autoeda-wasm/versions.json', { relativePath: 'versions.json', delivery: 'engine', contentType: 'application/json; charset=utf-8' }],
 ])
 
 /**
  * Resolve one `/autoeda-wasm/*` URL against the fixed asset allowlist.
  * @param {string} pathname URL path or absolute URL
- * @param {{ root?: string }} options override the kicad-wasm root in tests
- * @returns {{ filePath: string, contentType: string } | undefined}
+ * @param {{ root?: string, engineRoot?: string }} options override asset roots in tests
+ * @returns {{ filePath: string, contentType: string, delivery: string } | undefined}
  */
-export function wasmAssetFor(pathname, { root = wasmRoot() } = {}) {
+export function wasmAssetFor(pathname, { root = wasmRoot(), engineRoot = autoedaEngineRoot() } = {}) {
   let key
   try {
     key = decodeURIComponent(new URL(pathname, 'http://autoeda.local').pathname)
@@ -555,8 +563,10 @@ export function wasmAssetFor(pathname, { root = wasmRoot() } = {}) {
   }
   const asset = WASM_ASSETS.get(key)
   if (!asset) return undefined
-  const filePath = asset.bundledWorker ? path.join(HERE, 'autoeda-worker.js') : path.resolve(root, asset.relativePath)
-  return { filePath, contentType: asset.contentType }
+  const filePath = asset.bundledWorker
+    ? path.join(HERE, 'autoeda-worker.js')
+    : path.resolve(asset.delivery === 'engine' ? engineRoot : root, asset.relativePath)
+  return { filePath, contentType: asset.contentType, delivery: asset.delivery }
 }
 
 /** Answer one same-origin Worker/WASM/sample request from the allowlist above. */
@@ -573,12 +583,15 @@ async function serveWasmAsset(request) {
     bytes = await readFile(asset.filePath)
   } catch (error) {
     if (error?.code === 'ENOENT') {
-      return new Response(
-        'kicad-wasm build output is missing. Run: powershell -ExecutionPolicy Bypass -File kicad-wasm/build/build.ps1\n',
-        { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } },
-      )
+      const hint = asset.delivery === 'engine'
+        ? 'autoeda_engine prebuilt artifact is missing. Run: node autoeda-engine/build/build.mjs --clean --publish\n'
+        : 'kicad-wasm build output is missing. Run: powershell -ExecutionPolicy Bypass -File kicad-wasm/build/build.ps1\n'
+      return new Response(hint, {
+        status: 503, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      })
     }
-    return new Response('Could not read the kicad-wasm asset.\n', {
+    const label = asset.delivery === 'engine' ? 'autoeda_engine' : 'kicad-wasm'
+    return new Response('Could not read the ' + label + ' asset.\n', {
       status: 500,
       headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
     })

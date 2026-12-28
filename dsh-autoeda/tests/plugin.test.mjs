@@ -1,7 +1,7 @@
 // Tests for the @auto/dsh-autoeda DSH plugin. Run with: node --test tests/plugin.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, existsSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -305,6 +305,7 @@ test('package manifest exposes the DSH Web React client bundle', () => {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
   assert.equal(pkg.exports['./client'], './lib/client.js')
   assert.equal(pkg.dsh.client.platform, 'web')
+  assert.ok(pkg.files.includes('prebuilt'))
   assert.deepEqual(pkg.dsh.client.inject, [
     '@deepseek-ai/dsh-client-ui-layout',
     '@deepseek-ai/dsh-client-ui-sidebar',
@@ -314,6 +315,10 @@ test('package manifest exposes the DSH Web React client bundle', () => {
   assert.match(client, /id: '@auto\/dsh-autoeda'/)
   assert.match(client, /name: 'sidebar\.panellist'/)
   assert.match(client, /name: 'main', key: PANEL_ID/)
+  assert.match(client, /var VERSIONS_URL = '\/autoeda-wasm\/versions\.json'/)
+  assert.match(client, /declaration\.emscripten !== '7\.0\.5'/)
+  assert.match(client, /declaration\.kicad !== '10\.0\.5'/)
+  assert.match(client, /id: 'autoeda-declaration'/)
   const worker = readFileSync(path.join(ROOT, 'lib', 'autoeda-worker.js'), 'utf8')
   assert.match(worker, /importScripts\('\.\/kicad_wasm\.js'\)/)
   assert.match(worker, /locateFile: \(file\) => new URL\('\.\/' \+ file/)
@@ -339,6 +344,64 @@ test('wasmAssetFor resolves only the fixed same-origin allowlist', () => {
   assert.equal(wasmAssetFor('/autoeda-wasm/../package.json'), undefined)
   assert.equal(wasmAssetFor('/autoeda-wasm/%2e%2e/package.json'), undefined)
   assert.equal(wasmAssetFor('/autoeda-wasm/kicad_wasm.wasm%00'), undefined)
+})
+
+test('wasmAssetFor serves bundled autoeda_engine prebuilt assets separately from kicad-wasm', () => {
+  const prebuilt = path.join(ROOT, 'prebuilt', 'autoeda-engine')
+  const wasm = wasmAssetFor('/autoeda-wasm/autoeda_engine.wasm')
+  assert.equal(wasm.filePath, path.join(prebuilt, 'autoeda_engine.wasm'))
+  assert.equal(wasm.contentType, 'application/wasm')
+
+  const loader = wasmAssetFor('http://127.0.0.1/autoeda-wasm/autoeda_engine.js?v=1')
+  assert.equal(loader.filePath, path.join(prebuilt, 'autoeda_engine.js'))
+  assert.equal(loader.contentType, 'text/javascript; charset=utf-8')
+
+  const versions = wasmAssetFor('/autoeda-wasm/versions.json')
+  assert.equal(versions.filePath, path.join(prebuilt, 'versions.json'))
+  assert.equal(versions.contentType, 'application/json; charset=utf-8')
+})
+
+test('wasm route serves engine metadata and gives an actionable 503 when prebuilt is missing', async (t) => {
+  const engineRoot = mkdtempSync(path.join(os.tmpdir(), 'autoeda-engine-route-'))
+  const previous = process.env.AUTOEDA_ENGINE_DIR
+  process.env.AUTOEDA_ENGINE_DIR = engineRoot
+  t.after(() => {
+    if (previous === undefined) delete process.env.AUTOEDA_ENGINE_DIR
+    else process.env.AUTOEDA_ENGINE_DIR = previous
+    rmSync(engineRoot, { recursive: true, force: true })
+  })
+  const { ctx } = makeCtx(os.tmpdir())
+  let route
+  ctx.inject = (deps, callback) => {
+    callback({
+      effect(factory) { factory() },
+      webServer: { register(value) { route = value; return () => {} } },
+    })
+  }
+  const dispose = apply(ctx)
+
+  const missing = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/versions.json'))
+  assert.equal(missing.status, 503)
+  assert.match(await missing.text(), /node autoeda-engine\/build\/build\.mjs --clean --publish/)
+
+  const versions = {
+    schemaVersion: 1,
+    engine: '0.1.0',
+    api: 1,
+    emscripten: '7.0.5',
+    kicad: '10.0.5',
+    artifact: 'autoeda_engine.wasm',
+    loader: 'autoeda_engine.js',
+    license: 'GPL-3.0-or-later',
+  }
+  writeFileSync(path.join(engineRoot, 'versions.json'), JSON.stringify(versions), 'utf8')
+  const ok = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/versions.json'))
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers.get('content-type'), 'application/json; charset=utf-8')
+  assert.equal(ok.headers.get('cache-control'), 'no-store')
+  assert.equal(ok.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(await ok.json(), versions)
+  dispose()
 })
 
 test('apply() registers the anonymous wasm route when DSH Web injects webServer', async () => {
