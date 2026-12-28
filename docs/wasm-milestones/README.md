@@ -1,0 +1,14 @@
+# 浏览器内 KiCad：WASM 里程碑
+
+按时间顺序记录 KiCad C++ → Emscripten WASM 引擎的每个可验证切片。每个条目都只陈述实际构建、
+实测输出与仍在边界外的能力。
+
+| 日期 | 里程碑 | 结果 | 记录 |
+| --- | --- | --- | --- |
+| 2026-12-28 | M0：`libs/sexpr` 在 WASM 中解析并往返 8051 `.kicad_sch` | PASS | [2026-12-28-m0-sexpr](2026-12-28-m0-sexpr/README.md) |
+
+## 复现入口
+
+- 源码与构建说明：[`kicad-wasm/README.md`](../../kicad-wasm/README.md)
+- 架构决策：[`docs/adr/`](../adr/)
+- 领域词汇：[`GLOSSARY.md`](../../GLOSSARY.md)

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>kicad-wasm · M0 · KiCad S-expression 解析器（WASM）</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 14px/1.5 system-ui, "Segoe UI", sans-serif; margin: 2rem auto; max-width: 960px; padding: 0 1rem; }
+    h1 { font-size: 1.25rem; }
+    textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    .row { display: flex; gap: .75rem; align-items: center; margin: .75rem 0; flex-wrap: wrap; }
+    pre { background: color-mix(in srgb, Canvas 92%, black); padding: 1rem; overflow: auto; max-height: 420px; }
+    .badge { padding: .1rem .6rem; border-radius: .5rem; background: #2b6; color: #fff; }
+    .badge.err { background: #c33; }
+    small { opacity: .7; }
+  </style>
+</head>
+<body>
+  <h1>kicad-wasm · M0 · KiCad 原生 S-expression 解析器运行在 WASM 中</h1>
+  <p>
+    这个阶段先用 KiCad 10.0.5 自己的 <code>libs/sexpr</code> 解析真实的 8051 最小系统
+    <code>.kicad_sch</code>。上游 C++ 源码不改动，wxBase 依赖由 <code>src/wxshim</code> 提供；
+    编译出的单线程 WASM 在浏览器 Web Worker 中运行，并由 KiCad 自己的 <code>AsString()</code>
+    做格式化往返。它验证的是 ADR 0001 / 0003 / 0005 的第一块工程基础，还不是完整工作台。
+  </p>
+
+  <div class="row">
+    <input type="file" id="file" accept=".kicad_sch,.kicad_pcb,.kicad_sym,.kicad_mod,.txt" />
+    <button id="loadSample">加载 8051 示例</button>
+    <button id="run">用 WASM 解析</button>
+    <span id="status" class="badge">启动中</span>
+  </div>
+
+  <textarea id="text" rows="10" spellcheck="false">(kicad_sch (version 20231120) (generator "kicad-wasm-smoke"))
+</textarea>
+
+  <pre id="out">等待 WASM 就绪…</pre>
+
+  <script>
+    const worker = new Worker('worker.js');
+    const $ = (id) => document.getElementById(id);
+    let nextId = 1;
+    const pending = new Map();
+
+    worker.onmessage = (ev) => {
+      const { id, ok, result, error } = ev.data || {};
+      const p = pending.get(id);
+      if (!p) return;
+      pending.delete(id);
+      ok ? p.resolve(result) : p.reject(new Error(error));
+    };
+
+    function rpc(cmd, payload = {}) {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        worker.postMessage({ id, cmd, ...payload });
+      });
+    }
+
+    function setStatus(text, err = false) {
+      const el = $('status');
+      el.textContent = text;
+      el.className = err ? 'badge err' : 'badge';
+    }
+
+    $('loadSample').onclick = async () => {
+      setStatus('加载示例…');
+      try {
+        const res = await fetch('../samples/8051_min_system.kicad_sch');
+        if (!res.ok) throw new Error('HTTP ' + res.status + '');
+        $('text').value = await res.text();
+        setStatus('已加载 · ' + $('text').value.length + ' 字符');
+      } catch (e) {
+        setStatus('加载失败', true);
+        $('out').textContent = String(e);
+      }
+    };
+
+    $('file').onchange = async (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      $('text').value = await f.text();
+      setStatus('已选 ' + f.name);
+    };
+
+    $('run').onclick = async () => {
+      setStatus('解析中…');
+      try {
+        const t0 = performance.now();
+        const res = await rpc('sexpr.parse', { text: $('text').value });
+        const ms = (performance.now() - t0).toFixed(1);
+
+        if (!res.ok) {
+          setStatus('解析失败', true);
+          $('out').textContent = 'error: ' + res.error;
+          return;
+        }
+
+        const st = res.stats;
+        setStatus('解析成功');
+        $('out').textContent =
+          'root    : ' + st.root + '\n' +
+          'nodes   : ' + st.nodes + '  (lists ' + st.lists + ', symbols ' + st.symbols +
+          ', strings ' + st.strings + ', integers ' + st.integers + ', doubles ' + st.doubles + ')\n' +
+          'maxDepth: ' + st.maxDepth + '\n' +
+          'dump    : ' + res.dump.length + ' chars (KiCad SEXPR::AsString())\n' +
+          'elapsed : ' + ms + ' ms\n\n' +
+          '--- dump 前 600 字符 ---\n' + res.dump.slice(0, 600);
+      } catch (e) {
+        setStatus('出错', true);
+        $('out').textContent = String(e && e.message || e);
+      }
+    };
+
+    rpc('ping')
+      .then(async (r) => {
+        setStatus('WASM 就绪 · ' + r.version);
+
+        if (new URLSearchParams(location.search).has('auto')) {
+          await $('loadSample').onclick();
+          await $('run').onclick();
+        }
+      })
+      .catch((e) => setStatus('WASM 启动失败: ' + e.message, true));
+  </script>
+  <p><small>本地查看：<code>node kicad-wasm/build/serve.mjs</code>，然后打开 <code>http://localhost:8765/kicad-wasm/web/?auto=1</code></small></p>
+</body>
+</html>

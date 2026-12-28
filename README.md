@@ -14,7 +14,7 @@
 它**不是**导线逐根绘制的实时动画：每个阶段先原子写入完整合法的 `.kicad_sch`，再让 KiCad
 执行「放弃变更（Revert）」重载整张图。
 
-当前范围是**原理图自动设计**，不包括 PCB 布局布线与电路仿真。
+现有 `dsh-autoeda` 可用版本的范围是**原理图自动设计**，不包括 PCB 布局布线与电路仿真；浏览器内 KiCad 路线已进入 M0 实跑验证（见下文）。
 
 ## 固定版本
 
@@ -23,9 +23,11 @@
 | DeepSeek Harness | `deepseek-harness/`（git 子模块） | `dsh-v0.4.0-rc.1`，`a27af8b2726eccfcbdbffc1c79b5100248bb81bc` |
 | KiCad 源码镜像 | `kicad-source/`（git 子模块） | `10.0.5`，`18fb9289ff0efdca53c0352ed81a0973f0a6b58c` |
 | DSH × KiCad 插件 | `dsh-autoeda/` | `@auto/dsh-autoeda` 0.1.0 |
+| WASM 引擎（进行中） | `kicad-wasm/` | 0.1.0 / M0（KiCad `libs/sexpr`） |
 
-两个上游都以子模块引用，不改写其源码。插件运行期调用本机已安装的 `kicad-cli` 和 KiCad 符号库，
-不会从 `kicad-source/` 重新编译 KiCad。
+两个上游都以子模块引用，不改写其源码。现有 `dsh-autoeda` 插件运行期调用本机已安装的 `kicad-cli`
+和 KiCad 符号库；新的 `kicad-wasm/` 则用 Emscripten 把选定的 KiCad C++ 源文件编译为浏览器 WASM
+（当前 M0：`libs/sexpr`），并用 headless `wxshim` 替代 wx GUI。
 
 ## 目录
 
@@ -34,7 +36,8 @@ auto/
 ├─ deepseek-harness/   # DeepSeek Harness 上游源码（子模块）
 ├─ kicad-source/       # KiCad 10.0.5 源码镜像（子模块）
 ├─ dsh-autoeda/        # 原生 DSH 插件 + Python 硬件引擎 + 测试 + 详细文档
-├─ docs/               # 生成链路、渐进生成与自动刷新总结
+├─ kicad-wasm/         # KiCad C++ 逻辑层 → Emscripten WASM 引擎（M0）
+├─ docs/               # 生成链路、渐进生成、ADR、WASM 里程碑与时间流
 ├─ .gitmodules
 ├─ .gitignore
 └─ README.md
@@ -48,7 +51,23 @@ auto/
 
 ## 设计记录：浏览器内 KiCad
 
-正在把 KiCad 的功能整体搬进浏览器（KiCad C++ → Emscripten WASM 引擎、React 的 DSH 原生 slot 插件 UI、three.js 3D）。已定案的架构决策见 [`docs/adr/`](docs/adr/)，领域词汇见 [`GLOSSARY.md`](GLOSSARY.md)。实现落地之前，下面各节描述的 `kicad-cli` 插件仍是当前可用版本。
+正在把 KiCad 的功能整体搬进浏览器（KiCad C++ → Emscripten WASM 引擎、React 的 DSH 原生 slot 插件 UI、three.js 3D）。已定案的架构决策见 [`docs/adr/`](docs/adr/)，领域词汇见 [`GLOSSARY.md`](GLOSSARY.md)。完整的 `kicad-cli` 插件仍是当前可用的端到端版本。
+
+**M0 已实跑（2026-12-28）**：`kicad-wasm/` 已把 KiCad 10.0.5 自己的 `libs/sexpr` 用 Emscripten 7.0.5
+编成单线程 WASM，在浏览器 Web Worker 中解析 8051 最小系统的真实 `.kicad_sch`（117,944 字符 →
+15,893 个节点），并用 KiCad 自己的 `SEXPR::AsString()` 做格式化再解析往返。Node 与真实无头 Chrome
+均 PASS；细节与原始输出见 [`docs/wasm-milestones/2026-12-28-m0-sexpr/`](docs/wasm-milestones/2026-12-28-m0-sexpr/README.md)。
+
+本机查看 M0：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1
+node kicad-wasm\build\serve.mjs 8765
+# 浏览器打开 http://localhost:8765/kicad-wasm/web/?auto=1
+```
+
+M0 只是引擎地基（尚无原理图绘制、ERC/DRC、布线或导出 UI）；后续里程碑索引见
+[`docs/wasm-milestones/`](docs/wasm-milestones/README.md)，构建细节见 [`kicad-wasm/README.md`](kicad-wasm/README.md)。
 
 ## 已接入的 5 个 DSH 工具
 
@@ -165,6 +184,12 @@ python -m pytest dsh-autoeda/tests/test_autoeda.py -q
 Push-Location dsh-autoeda
 node --test tests/plugin.test.mjs
 Pop-Location
+
+# 浏览器内 KiCad WASM（M0；需 Emscripten 与 kicad-source 子模块）
+powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1 -Clean
+node kicad-wasm\build\smoke-node.mjs
+node kicad-wasm\build\serve.mjs 8765
+node kicad-wasm\build\browser-smoke.mjs
 ```
 
 提交前的本机验证结果：
@@ -176,6 +201,8 @@ Pop-Location
   `kicad-cli 10.0.5` 和 223 个符号库，卸载后注册工具数从 5 降为 0
 - 示例电路 `led_3v3.json`：KiCad ERC 0 error / 0 warning
 - 示例电路 `8051_min_system.json`：15 器件、39 网络，KiCad ERC 0 error / 0 warning
+- `kicad-wasm` M0（Emscripten 7.0.5）：`kicad_wasm.js` 12,614 B + `kicad_wasm.wasm` 251,060 B；
+  Node 解析往返 `roundtrip: PASS`（约 25 ms）；无头 Chrome + Web Worker `browser smoke: PASS`
 - 渐进生成真实演示（KiCad 10.0.5，`eeschema.exe` PID `1564`，HWND `1643982`）：8051 最小系统
   4 个阶段全部 `refreshed`（4 次 Revert 整图重载），最终 ERC 0 error / 0 warning，耗时约 38.2 s；
   四阶段真实窗口截图拼版见 `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）；
