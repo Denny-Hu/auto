@@ -20,6 +20,7 @@
  * so `dsh plugin add ./dsh-autoeda` works directly from a checkout.
  */
 import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -520,6 +521,78 @@ export function createTools(ctx) {
   return [doctor, searchSymbols, generateSchematic, validateSchematic, exportSchematic]
 }
 
+/** Absolute path to the checkout containing `kicad-wasm`. */
+const PACKAGE_ROOT = path.resolve(HERE, '..')
+const REPO_ROOT = path.resolve(PACKAGE_ROOT, '..')
+const WASM_ROUTE = '/autoeda-wasm'
+
+/** Resolve the kicad-wasm checkout; `AUTOEDA_WASM_DIR` may override it for packaged installs. */
+export function wasmRoot() {
+  return path.resolve(process.env.AUTOEDA_WASM_DIR || path.join(REPO_ROOT, 'kicad-wasm'))
+}
+
+// A closed allowlist keeps the anonymous route from becoming a filesystem server.
+const WASM_ASSETS = new Map([
+  ['/autoeda-wasm/worker.js', { bundledWorker: true, contentType: 'text/javascript; charset=utf-8' }],
+  ['/autoeda-wasm/kicad_wasm.js', { relativePath: 'dist/kicad_wasm.js', contentType: 'text/javascript; charset=utf-8' }],
+  ['/autoeda-wasm/kicad_wasm.wasm', { relativePath: 'dist/kicad_wasm.wasm', contentType: 'application/wasm' }],
+  ['/autoeda-wasm/sample.kicad_sch', { relativePath: 'samples/8051_min_system.kicad_sch', contentType: 'text/plain; charset=utf-8' }],
+  ['/autoeda-wasm/samples/8051_min_system.kicad_sch', { relativePath: 'samples/8051_min_system.kicad_sch', contentType: 'text/plain; charset=utf-8' }],
+])
+
+/**
+ * Resolve one `/autoeda-wasm/*` URL against the fixed asset allowlist.
+ * @param {string} pathname URL path or absolute URL
+ * @param {{ root?: string }} options override the kicad-wasm root in tests
+ * @returns {{ filePath: string, contentType: string } | undefined}
+ */
+export function wasmAssetFor(pathname, { root = wasmRoot() } = {}) {
+  let key
+  try {
+    key = decodeURIComponent(new URL(pathname, 'http://autoeda.local').pathname)
+  } catch {
+    return undefined
+  }
+  const asset = WASM_ASSETS.get(key)
+  if (!asset) return undefined
+  const filePath = asset.bundledWorker ? path.join(HERE, 'autoeda-worker.js') : path.resolve(root, asset.relativePath)
+  return { filePath, contentType: asset.contentType }
+}
+
+/** Answer one same-origin Worker/WASM/sample request from the allowlist above. */
+async function serveWasmAsset(request) {
+  const asset = wasmAssetFor(request.url)
+  if (!asset) {
+    return new Response('Not found\n', {
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    })
+  }
+  let bytes
+  try {
+    bytes = await readFile(asset.filePath)
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      return new Response(
+        'kicad-wasm build output is missing. Run: powershell -ExecutionPolicy Bypass -File kicad-wasm/build/build.ps1\n',
+        { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } },
+      )
+    }
+    return new Response('Could not read the kicad-wasm asset.\n', {
+      status: 500,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    })
+  }
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'content-type': asset.contentType,
+      'content-length': String(bytes.length),
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  })
+}
 /**
  * Register the KiCad tools with a DSH profile context.
  * @param {object} ctx Cordis context with the injected `tools` and `workingDirectory` services.
@@ -530,6 +603,21 @@ export function createTools(ctx) {
 // and unregisters the tools when the plugin fiber unloads.
 export const apply = (ctx) => {
   const disposers = createTools(ctx).map(tool => ctx.tools.register(tool))
+  // Web profiles add `webServer`; other profiles (and the unit-test fake) do not.
+  // Keep `inject` unchanged so the five tools remain usable outside DSH Web.
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], webCtx => {
+      webCtx.effect(
+        () => webCtx.webServer.register({
+          kind: 'prefix',
+          path: WASM_ROUTE,
+          auth: 'anonymous',
+          resource: serveWasmAsset,
+        }),
+        'autoeda: wasm assets route',
+      )
+    })
+  }
   return () => {
     for (const dispose of disposers) {
       try { if (typeof dispose === 'function') dispose() } catch { /* already disposed */ }

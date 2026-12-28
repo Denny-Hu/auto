@@ -5,7 +5,12 @@
 ERC 校验 → 导出」的闭环自动设计原理图；并支持「渐进生成 + KiCad 自动刷新」，在已打开的 KiCad 原理图
 编辑器里看到 4 个阶段的整图快照切换。
 
+此外，本包还在 DSH Web 中提供一个原生 React slot 工作台：通过 `./client` 注入侧边栏入口与主面板，
+并用同源 `/autoeda-wasm` 路由加载 `kicad-wasm` 的 M0（KiCad `libs/sexpr`）与 M1（KiCad `libs/kimath`）
+切片。该工作台目前是引擎切片诊断，不是完整的 EDA UI。
+
 - 插件本体：`lib/index.js`（纯 ESM，无 npm 依赖，导出 Cordis 的 `name` / `inject` / `apply`）
+- Web 工作台：`lib/client.js`（手写 CJS factory，无构建步骤）+ `lib/autoeda-worker.js` + 同源资源路由
 - 硬件引擎：`python/autoeda/`（仅用 Python 标准库）
 - 外部依赖：本机安装的 KiCad（`kicad-cli` + 符号库；渐进自动刷新需要 Windows 上的 `eeschema.exe`）
 
@@ -36,7 +41,9 @@ python/autoeda/cli.py  →  design / schematic / symbols / geometry / routing / 
 dsh-autoeda/
 ├─ package.json            # name=@auto/dsh-autoeda, dsh.bundle.patch, engines.dsh
 ├─ cordis.patch.yml        # bundle 配置层：插入 id=autoeda-kicad 的插件行
-├─ lib/index.js            # Cordis 插件：注册 5 个 kicad_* 工具，spawn Python sidecar
+├─ lib/index.js            # Cordis 插件：注册 5 个 kicad_* 工具，spawn Python sidecar，注册 /autoeda-wasm 路由
+├─ lib/client.js           # DSH Web React slot bundle：sidebar.panellist + main 工作台
+├─ lib/autoeda-worker.js   # DSH 同源 Worker：importScripts kicad_wasm.js，命令总线
 ├─ python/autoeda/         # 无第三方依赖的 Python 引擎（CLI + 设计/原理图/符号库/网表/ERC/导出）
 │  └─ kicad_gui.py         # Windows 渐进自动刷新：精确匹配 eeschema 窗口并按标签执行 Revert
 ├─ examples/led_3v3.json   # 可直接生成并 ERC 通过的示例：3.3V LED 指示灯
@@ -64,6 +71,7 @@ dsh-autoeda/
 | `AUTOEDA_EESCHEMA` | 显式指定 `eeschema.exe` 路径（渐进模式自动刷新/打开 KiCad 窗口时使用；默认自动探测） |
 | `AUTOEDA_KICAD_REVERT_MENU_ID` | 人工验证过的「放弃变更 / Revert」菜单项 ID 覆盖（默认按本地化文字标签匹配） |
 | `AUTOEDA_KICAD_REVERT_YES_ID` | 人工验证过的 Revert 确认按钮 ID 覆盖（默认按按钮文字匹配肯定按钮） |
+| `AUTOEDA_WASM_DIR` | DSH Web 同源路由读取 `kicad-wasm` 的根目录（默认仓库内的 `kicad-wasm/`；测试可覆盖） |
 
 ## 安装到 DSH profile
 
@@ -80,6 +88,43 @@ dsh --profile web --dump-config   # 应出现 "# == @auto/dsh-autoeda" 这一层
 
 > 本机系统 Node 为 24.18.0，低于 DSH 0.4 的引擎要求；验证时使用了便携版 Node 24.24.0，
 > 并把 `DSH_HOME` 指向临时目录，没有改动真实的 `C:\Users\user1\.dsh`。
+
+## DSH Web 工作台（M0/M1 WASM）
+
+`@auto/dsh-autoeda` 的 `dsh.client` 声明（`platform: "web"`，注入 `dsh-client-ui-layout` /
+`dsh-client-ui-sidebar`）与 `./client` 导出会把 `lib/client.js` 交给 DSH Web 的模块加载器：
+
+- `sidebar.panellist` slot 注册 **EDA 工作台** 入口；
+- `main` keyed slot（`key: "autoeda"`）挂载 React 工作台，显示 `SCH → PCB → PKG → Gerber` 阶段条
+  （仅 SCH 标 `M0 LIVE`）、可拖拽端点的几何画布、8 项 `kimath` 自测与 8051 样例解析统计；
+- 工作台从同源 `/autoeda-wasm` 加载 `worker.js`、`kicad_wasm.js`、`kicad_wasm.wasm` 与
+  `sample.kicad_sch`。路由只服务固定 allowlist，响应 `Cache-Control: no-store`，不提供任意文件；
+- Worker 命令总线支持 `ping`、`sexpr.parse`、`geometry.selftest`、`geometry.segIntersect`、
+  `geometry.segDistance`、`geometry.rotate`、`geometry.arcCenter`。
+
+前置是先构建 `kicad-wasm`（`dist/` 已被 `.gitignore` 忽略；缺少产物时路由返回 503 并提示构建）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1
+```
+
+启动 DSH Web（按本机 profile 的 `DSH_HOME` 调整）：
+
+```powershell
+$env:DSH_HOME = 'D:\dsh\dsh-data'
+dsh --profile web --no-open --port 8780
+# 打开终端打印的带 token URL → 点击侧边栏「EDA 工作台」
+```
+
+浏览器冒烟脚本会点击真实侧边栏入口、等待 Worker/WASM 就绪、验证 8/8 自测与 8051 解析，再通过
+CDP 真实鼠标拖拽端点并检查几何结果；token URL 不会写进 stdout：
+
+```powershell
+node tests\dsh-workbench-smoke.mjs $url
+```
+
+工作台当前用 Canvas 2D 做 M1 诊断绘制；ADR 0004 的 GAL WebGL2 画布与 three.js 3D 仍是后续工作，
+不要把它当作已完成的 KiCad 编辑器 UI。
 
 ## 5 个工具
 
@@ -267,14 +312,20 @@ NDJSON（`phase` / `stage` / `completed` / `error`），终止行之后以退出
   CLI 成功与错误协议、路径穿越拒绝、自动换大图纸/显式 A4 溢出报错，以及渐进模式的阶段顺序与统计、
   每阶段磁盘文件可重新解析、NDJSON 与进度日志、ERC 在最终快照之后执行、刷新回调失败不阻断生成、
   精确命令行路径匹配与「不认识菜单/按钮标签时不点击」的安全断言。
-- Node 侧：`node --test tests/plugin.test.mjs` → **11 passed**。覆盖 Cordis 导出形状、5 个工具的
+- Node 侧：`node --test tests/plugin.test.mjs` → **14 passed**。覆盖 Cordis 导出形状、5 个工具的
   DSH 兼容 JSON Schema、经注册工具走通 search → generate → validate → export、非法路径/非法符号/
-  非法引脚报错，以及 `runSidecarEvents` 的 NDJSON 分片解析/错误/取消、`progressive:true` 经注册
-  工具返回 `stage_log`、经典模式结构保持兼容。
+  非法引脚报错、`runSidecarEvents` 的 NDJSON 分片解析/错误/取消、`progressive:true` 经注册工具
+  返回 `stage_log`、经典模式结构保持兼容，以及 Web client bundle manifest、`wasmAssetFor` allowlist、
+  `webServer` 注入下的 `/autoeda-wasm` 路由注册。
 - 真实 KiCad 10.0.5 渐进演示（8051 最小系统，`stage_delay_ms=2500`）：`eeschema.exe` PID `1564`、
   HWND `1643982`；4 个阶段全部 `refreshed`（`refreshed_count=4`、`failed_count=0`），最终
   `kicad-cli` ERC `0 error / 0 warning`，`elapsed_ms=38175.3`。四阶段真实窗口截图拼版见
   `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）。
+- 真实 DSH Web 0.4.0-rc.1（`127.0.0.1:8780`，profile `web`）+ 便携版 Node 24.24.0 + 无头 Chrome：
+  `dsh-workbench-smoke.mjs` **PASS（exit 0）**。侧边栏 `EDA 工作台` slot 挂载、同源 Worker/WASM
+  加载、`kimath` 8/8 自测、8051 样例 `root=kicad_sch / nodes=15893` 解析、真实指针拖拽后
+  `SEG::Intersect` 从 `[85,72]` / 距离 0 变为 `null` / 距离 53，全部断言通过；原始输出与截图见
+  [`docs/wasm-milestones/2026-12-28-dsh-slot/`](../docs/wasm-milestones/2026-12-28-dsh-slot/README.md)。
 - 真实 DSH 0.4.0-rc.1 + 便携版 Node 24.24.0（临时 `DSH_HOME`）：
   - `dsh plugin --profile demo add ./dsh-autoeda` 成功，profile 的 `dsh.profile.bundles` 追加了
     `@auto/dsh-autoeda`；
@@ -296,6 +347,8 @@ NDJSON（`phase` / `stage` / `completed` / `error`），终止行之后以退出
 - 布局是规则化的网格摆放（非人工审美的排版）；大规模电路建议分块或多张图。
 - 渐进模式是 **4 个粗粒度整图快照**，不是逐图元/逐导线动画，也没有 `wire_added` 级别事件或 DSH Web
   画布回放。
+- 浏览器 DSH Web 工作台目前只承载 `kicad-wasm` M0 解析器与 M1 `kimath` 几何诊断；Canvas 2D 不是
+  GAL WebGL2，尚未接入 Eeschema/ERC、Pcbnew/DRC、布线、封装包、Gerber 或 three.js 3D。
 - KiCad 没有原生热重载：自动刷新依赖 Windows 上对 `eeschema.exe` 的「放弃变更 / Revert」窗口消息与
   本地化菜单/按钮标签；非 Windows 平台请用 `refresh_kicad:false`。窗口有未保存修改、模态框、多窗口
   歧义或标签不认识时安全跳过，不强制刷新。
@@ -313,6 +366,9 @@ python -m pytest dsh-autoeda/tests/test_autoeda.py -q
 # DSH 插件（需要 python + 本机 KiCad 符号库）
 cd dsh-autoeda
 node --test tests/plugin.test.mjs
+
+# DSH Web React slot 冒烟（需运行中的 DSH Web 与带 token URL；不要把 token 写进仓库）
+node tests/dsh-workbench-smoke.mjs $url
 ```
 
 ## 第三方代码

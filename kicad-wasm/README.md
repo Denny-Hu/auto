@@ -3,6 +3,10 @@
 把 **KiCad 自己的 C++ 逻辑层** 经 Emscripten 编译为 WebAssembly，运行在浏览器 Web Worker 中。
 本目录是 ADR 0001 / 0003 / 0005 的工程落地；`kicad-source/` 子模块保持上游原样。
 
+本目录的 WASM 还可由 DSH Web 的 **EDA 工作台**（`@auto/dsh-autoeda` 的原生 React slot）通过同源
+`/autoeda-wasm` 路由加载，在 DeepSeek Harness 侧边栏里直接跑同一套 M0/M1 引擎切片；见
+[`docs/wasm-milestones/2026-12-28-dsh-slot/`](../docs/wasm-milestones/2026-12-28-dsh-slot/README.md)。
+
 ## 当前状态：M1（可验证）
 
 M0 已把 KiCad 10.0.5 的 `libs/sexpr` 编译成单线程 WASM：直接用 KiCad 自己的 `SEXPR::AsString()`
@@ -76,6 +80,15 @@ node kicad-wasm\build\serve.mjs 8765
 自测；用鼠标拖动红色 / 蓝色线段即可看到交点与距离实时变化。页面下半部分保留 M0 的 8051
 `.kicad_sch` 解析面板（`?auto=1` 自动解析，也可手工选文件）。
 
+也可以在 DSH Web 中查看同源工作台：先构建本目录的 WASM，再启动 DSH Web profile，打开终端打印的
+带 token URL 并点击侧边栏 **EDA 工作台**：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1
+$env:DSH_HOME = 'D:\dsh\dsh-data'
+dsh --profile web --no-open --port 8780
+```
+
 ## 目录
 
 | 路径 | 作用 |
@@ -134,5 +147,6 @@ node kicad-wasm\build\serve.mjs 8765
 
 ## 里程碑记录
 
-- [M0：sexpr 解析往返](../../docs/wasm-milestones/2026-12-28-m0-sexpr/README.md)
-- [M1：kimath 几何内核 + 浏览器拖拽诊断](../../docs/wasm-milestones/2026-12-28-m1-kimath/README.md)
+- [M0：sexpr 解析往返](../docs/wasm-milestones/2026-12-28-m0-sexpr/README.md)
+- [M1：kimath 几何内核 + 浏览器拖拽诊断](../docs/wasm-milestones/2026-12-28-m1-kimath/README.md)
+- [DSH Web React slot 工作台：同源 Worker / WASM 接入](../docs/wasm-milestones/2026-12-28-dsh-slot/README.md)

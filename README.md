@@ -64,15 +64,30 @@ auto/
 真实无头 Chrome 指针拖动全部 PASS，M0 解析器回归保持 PASS。细节见
 [`docs/wasm-milestones/2026-12-28-m1-kimath/`](docs/wasm-milestones/2026-12-28-m1-kimath/README.md)。
 
-本机查看 M1：
+**DSH React slot 工作台已实跑（2026-12-28）**：`@auto/dsh-autoeda` 已以 DSH 原生 React slot 接入 Web
+客户端，侧边栏出现 **EDA 工作台**；同源 `/autoeda-wasm` 路由提供 Worker、WASM 与 8051 样例。真实 DSH Web
+0.4.0-rc.1 + 无头 Chrome 冒烟 PASS：8/8 `kimath` 自测、8051 解析 15,893 节点、拖拽端点后
+`SEG::Intersect` 从 `[85,72]` / 距离 0 变为无交点 / 距离 53。截图见
+[`workbench.png`](docs/wasm-milestones/2026-12-28-dsh-slot/workbench.png)，完整记录见
+[`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)。
+
+本机查看：
 
 ```powershell
+# 1) DSH Web 工作台：先构建 WASM 产物，再启动 Web profile
 powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1
+$env:DSH_HOME = 'D:\dsh\dsh-data'
+dsh plugin --profile web add .\dsh-autoeda   # 已接入可跳过
+dsh --profile web --no-open --port 8780
+# 打开终端打印的带 token URL → 点击侧边栏「EDA 工作台」
+
+# 2) 独立的 M1 诊断页（不经 DSH）
 node kicad-wasm\build\serve.mjs 8765
 # 浏览器打开 http://localhost:8765/kicad-wasm/web/?auto=1
 ```
 
-M1 仍是引擎地基（尚无原理图绘制、ERC/DRC、布线或导出 UI）；后续里程碑索引见
+DSH 工作台目前也只承载 M0 解析器与 M1 几何切片（尚无原理图绘制、ERC/DRC、PCB/封装/Gerber 或
+three.js 3D）；后续里程碑索引见
 [`docs/wasm-milestones/`](docs/wasm-milestones/README.md)，构建细节见 [`kicad-wasm/README.md`](kicad-wasm/README.md)。
 
 ## 已接入的 5 个 DSH 工具
@@ -191,17 +206,21 @@ Push-Location dsh-autoeda
 node --test tests/plugin.test.mjs
 Pop-Location
 
-# 浏览器内 KiCad WASM（M0；需 Emscripten 与 kicad-source 子模块）
+# 浏览器内 KiCad WASM（M0/M1；需 Emscripten 与 kicad-source 子模块）
 powershell -ExecutionPolicy Bypass -File kicad-wasm\build\build.ps1 -Clean
 node kicad-wasm\build\smoke-node.mjs
-node kicad-wasm\build\serve.mjs 8765
-node kicad-wasm\build\browser-smoke.mjs
+node kicad-wasm\build\smoke-geometry.mjs
+node kicad-wasm\build\serve.mjs 8765   # 另开终端保持运行
+node kicad-wasm\build\browser-smoke-m1.mjs
+
+# DSH Web React slot 冒烟（需运行中的 DSH Web 与带 token URL；不要把 token 写进仓库）
+node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 ```
 
 提交前的本机验证结果：
 
 - Python：**46 passed**
-- Node 插件：**11 passed**
+- Node 插件：**14 passed**
 - 真实 DSH `0.4.0-rc.1` + 临时 `DSH_HOME` + 便携 Node `24.24.0`：`dsh plugin add` 与
   `--dump-config` 成功；真实 Cordis 挂载后 5 个工具全部注册，`kicad_doctor` 返回
   `kicad-cli 10.0.5` 和 223 个符号库，卸载后注册工具数从 5 降为 0
@@ -209,14 +228,21 @@ node kicad-wasm\build\browser-smoke.mjs
 - 示例电路 `8051_min_system.json`：15 器件、39 网络，KiCad ERC 0 error / 0 warning
 - `kicad-wasm` M0（Emscripten 7.0.5）：`kicad_wasm.js` 12,614 B + `kicad_wasm.wasm` 251,060 B；
   Node 解析往返 `roundtrip: PASS`（约 25 ms）；无头 Chrome + Web Worker `browser smoke: PASS`
+- `kicad-wasm` M1：`kicad_wasm.js` 13,022 B + `kicad_wasm.wasm` 291,866 B；8/8 `kimath` 自测 PASS；
+  Node 几何烟测与真实无头 Chrome 指针拖动 PASS（`hit [85,72] → null`、`distance 0 → 53`）
+- DSH Web 原生 React slot（2026-12-28）：真实 DSH `0.4.0-rc.1` Web profile（`127.0.0.1:8780`）+
+  无头 Chrome 冒烟 **PASS（exit 0）**；侧边栏 `EDA 工作台` 挂载、同源 Worker/WASM 加载、8/8
+  `kimath` 自测、8051 样例 15,893 节点解析、拖拽几何变化全部通过；原始输出与截图见
+  [`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)
 - 渐进生成真实演示（KiCad 10.0.5，`eeschema.exe` PID `1564`，HWND `1643982`）：8051 最小系统
   4 个阶段全部 `refreshed`（4 次 Revert 整图重载），最终 ERC 0 error / 0 warning，耗时约 38.2 s；
   四阶段真实窗口截图拼版见 `autoeda-out/progressive-stage-contact-sheet.png`（运行产物，已忽略）；
   原始事件流、逐事件时间线与截图归档在 [`docs/demo-runs/2026-12-27-8051-progressive/`](docs/demo-runs/2026-12-27-8051-progressive/README.md)
 
 验证边界：已验证插件加载、工具注册、真实 KiCad 工具执行，以及 Windows 上对真实 `eeschema.exe`
-窗口的四阶段刷新；未使用真实 LLM 凭据运行“模型自行发起完整工具调用”的会话，未实现逐导线动画、
-PCB 自动布局布线或电路仿真。
+窗口的四阶段刷新；浏览器端已验证 M0 解析器、M1 几何切片及 DSH React slot/Worker/WASM 链路，
+但尚未接入 ERC/DRC、PCB/封装/Gerber 或 three.js 3D。未使用真实 LLM 凭据运行“模型自行发起完整
+工具调用”的会话，未实现逐导线动画、PCB 自动布局布线或电路仿真。
 
 ## 许可与第三方代码
 

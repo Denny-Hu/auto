@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { apply, createTools, runSidecar, runSidecarEvents, AutoedaError, name, inject } from '../lib/index.js'
+import { apply, createTools, runSidecar, runSidecarEvents, AutoedaError, name, inject, wasmAssetFor } from '../lib/index.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -299,4 +299,84 @@ test('generate reports design errors and refuses to write outside the working di
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('package manifest exposes the DSH Web React client bundle', () => {
+  const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+  assert.equal(pkg.exports['./client'], './lib/client.js')
+  assert.equal(pkg.dsh.client.platform, 'web')
+  assert.deepEqual(pkg.dsh.client.inject, [
+    '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-ui-sidebar',
+  ])
+  const client = readFileSync(path.join(ROOT, 'lib', 'client.js'), 'utf8')
+  assert.match(client, /window\.__ModuleLoader__\.load/)
+  assert.match(client, /id: '@auto\/dsh-autoeda'/)
+  assert.match(client, /name: 'sidebar\.panellist'/)
+  assert.match(client, /name: 'main', key: PANEL_ID/)
+  const worker = readFileSync(path.join(ROOT, 'lib', 'autoeda-worker.js'), 'utf8')
+  assert.match(worker, /importScripts\('\.\/kicad_wasm\.js'\)/)
+  assert.match(worker, /locateFile: \(file\) => new URL\('\.\/' \+ file/)
+})
+
+test('wasmAssetFor resolves only the fixed same-origin allowlist', () => {
+  const wasmRoot = path.resolve(ROOT, '..', 'kicad-wasm')
+  assert.equal(
+    wasmAssetFor('/autoeda-wasm/kicad_wasm.wasm').filePath,
+    path.join(wasmRoot, 'dist', 'kicad_wasm.wasm'),
+  )
+  const js = wasmAssetFor('http://127.0.0.1/autoeda-wasm/kicad_wasm.js?v=1')
+  assert.equal(js.contentType, 'text/javascript; charset=utf-8')
+  assert.equal(
+    wasmAssetFor('/autoeda-wasm/sample.kicad_sch').filePath,
+    path.join(wasmRoot, 'samples', '8051_min_system.kicad_sch'),
+  )
+  assert.equal(
+    wasmAssetFor('/autoeda-wasm/worker.js').filePath,
+    path.join(ROOT, 'lib', 'autoeda-worker.js'),
+  )
+  assert.equal(wasmAssetFor('/autoeda-wasm/nope'), undefined)
+  assert.equal(wasmAssetFor('/autoeda-wasm/../package.json'), undefined)
+  assert.equal(wasmAssetFor('/autoeda-wasm/%2e%2e/package.json'), undefined)
+  assert.equal(wasmAssetFor('/autoeda-wasm/kicad_wasm.wasm%00'), undefined)
+})
+
+test('apply() registers the anonymous wasm route when DSH Web injects webServer', async () => {
+  const { ctx, registered } = makeCtx(os.tmpdir())
+  let route
+  let effectLabel
+  let injectedDeps
+  ctx.inject = (deps, callback) => {
+    injectedDeps = deps
+    callback({
+      effect(factory, label) {
+        effectLabel = label
+        factory()
+      },
+      webServer: {
+        register(value) {
+          route = value
+          return () => {}
+        },
+      },
+    })
+  }
+  const dispose = apply(ctx)
+  assert.deepEqual(injectedDeps, ['webServer'])
+  assert.equal(effectLabel, 'autoeda: wasm assets route')
+  assert.equal(route.kind, 'prefix')
+  assert.equal(route.path, '/autoeda-wasm')
+  assert.equal(route.auth, 'anonymous')
+  assert.equal(typeof route.resource, 'function')
+
+  const workerResponse = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/worker.js'))
+  assert.equal(workerResponse.status, 200)
+  assert.equal(workerResponse.headers.get('content-type'), 'text/javascript; charset=utf-8')
+  assert.match(await workerResponse.text(), /importScripts\('\.\/kicad_wasm\.js'\)/)
+
+  const missing = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/nope'))
+  assert.equal(missing.status, 404)
+
+  dispose()
+  assert.equal(registered.length, 0)
 })
