@@ -11,8 +11,8 @@ Issue：[#3 独立 WASM 引擎模块 autoeda_engine](https://github.com/Denny-Hu
 
 | 验收项 | 实现与证据 |
 | --- | --- |
-| `autoeda_engine.wasm` + loader 是独立构建目标/产物，`kicad_wasm.wasm` 不扩展，M0/M1 回归通过 | `autoeda-engine/CMakeLists.txt` 独立目标 `autoeda_engine`；预构建 159,926 B；[`kicad-wasm-m0-node.txt`](kicad-wasm-m0-node.txt) 与 [`kicad-wasm-m1-node.txt`](kicad-wasm-m1-node.txt) 均 PASS |
-| KiCad 子模块零改动，新代码只在适配层/命令接口层，兼容改动集中在 `src/compat/` | `git diff -- kicad-source kicad-wasm/src/wxshim` 为空；新增代码位于 `autoeda-engine/src/api/`、`autoeda-engine/src/compat/` |
+| `autoeda_engine.wasm` + loader 是独立构建目标/产物，`kicad_wasm.wasm` 不扩展，M0/M1 回归通过 | `autoeda-engine/CMakeLists.txt` 独立目标 `autoeda_engine`；预构建 160,645 B；[`kicad-wasm-m0-node.txt`](kicad-wasm-m0-node.txt) 与 [`kicad-wasm-m1-node.txt`](kicad-wasm-m1-node.txt) 均 PASS |
+| KiCad 子模块零改动，新代码只在适配层/命令接口层，兼容改动集中在 `src/compat/` | `git diff -- kicad-source kicad-wasm` 为空（两个目录均保持只读）；新增代码位于 `autoeda-engine/src/api/`、`autoeda-engine/src/compat/`；`autoeda_engine` 只把自有的 `src/compat/` 加入 include path，不引用 `kicad-wasm/src/wxshim` |
 | 浏览器 Worker 用 `autoeda_engine.wasm` 实例化真实 KiCad 文档对象并读写属性 | Worker `engine.command` 懒加载 `autoeda_engine.js` → `ae_command_json` → KiCad `TITLE_BLOCK` + `PAGE_INFO`；真实 Chrome 冒烟读取到 `8051 最小系统`、A4 横向页面与两个 comments |
 | 统一 JSON 命令信封支持错误返回，真实浏览器冒烟通过 | 成功/失败信封形状一致；`no.such.command` 返回 `unknown_command`，`NO_SUCH_PAPER` 返回 `invalid_field`；[`dsh-workbench-smoke.txt`](dsh-workbench-smoke.txt) 为 **PASS** |
 
@@ -29,7 +29,7 @@ DSH Web React main slot (lib/client.js)
 ```
 
 - `autoeda_engine.wasm` 与 `kicad_wasm.wasm` 并存。后者的 M0（S-expression 解析）与 M1（kimath 几何）仍由 Worker 的既有处理器执行；`autoeda_engine` 只在第一次收到 `engine.command` 时加载。
-- 新 C++ 逻辑没有写进 KiCad 上游任何 `.cpp`。wxBase/stream 的最小 headless 兼容改动集中在 `autoeda-engine/src/compat/`。
+- 新 C++ 逻辑没有写进 KiCad 上游任何 `.cpp`。wxBase/stream 的最小 headless 兼容层集中在 `autoeda-engine/src/compat/`：`wx/defs.h`、`wx/debug.h`、`wx/log.h`、`wx/filename.h`、`wx/file.h`、`wx/ffile.h`、`wx/string.h`、`config.h` 从 `kicad-wasm/src/wxshim` 只读 fork（逐字复制，仅改头部注释与日志组件名），`wx/arrstr.h` 增加 `TITLE_BLOCK` 需要的 `Add(str, count)` 重载，`wx/stream.h`/`ae_wx_prelude.h`/`compat.cpp` 为引擎自有；`autoeda_engine` 构建不再引用 `kicad-wasm/`，两个模块的兼容层各自独立演进。详见 `autoeda-engine/src/compat/README.md`。
 - `autoeda-engine/src/compat/compat.cpp` 提供 `TITLE_BLOCK::Format` 的链接占位与 `Mm2mils` / `Mils2mm` 实现；`src/api/command_bus.cpp` 负责 JSON 校验、命令分派、原子更新和对象快照。
 
 ## 统一 JSON 命令信封
@@ -108,9 +108,9 @@ DSH Web React main slot (lib/client.js)
 
 | 验证 | 命令 | 结果 | 原始记录 |
 | --- | --- | --- | --- |
-| 干净构建并发布预构建 | `node autoeda-engine\build\build.mjs --clean --publish` | **PASS**；`autoeda_engine.js` 10,451 B，`autoeda_engine.wasm` 159,926 B；重复构建 SHA-256 相同 | [`build-clean-publish.txt`](build-clean-publish.txt) |
+| 干净构建并发布预构建 | `node autoeda-engine\build\build.mjs --clean --publish` | **PASS**；`autoeda_engine.js` 10,451 B，`autoeda_engine.wasm` 160,645 B；两次干净构建 SHA-256 相同（`B5282F600C838E21C694DC263B0F67F11877C0A40DADA9D4845DB5C3212485FF`） | [`build-clean-publish.txt`](build-clean-publish.txt) |
 | `dist/` WASM 烟测 | `node autoeda-engine\build\smoke-node.mjs` | **PASS**；声明、许可、ABI、真实 C++ 探针、命令信封、文档读写、错误返回与原子性全通过 | [`smoke-dist.txt`](smoke-dist.txt) |
-| 预构建 WASM 烟测 | `node autoeda-engine\build\smoke-node.mjs --prebuilt` | **PASS**；与 `dist/` 相同的 159,926 B 产物 | [`smoke-prebuilt.txt`](smoke-prebuilt.txt) |
+| 预构建 WASM 烟测 | `node autoeda-engine\build\smoke-node.mjs --prebuilt` | **PASS**；与 `dist/` 相同的 160,645 B 产物 | [`smoke-prebuilt.txt`](smoke-prebuilt.txt) |
 | 版本 preflight | `node --test autoeda-engine\tests\preflight.test.mjs` | **PASS**；3/3 | [`preflight-test.txt`](preflight-test.txt) |
 | DSH 插件测试 | `node --test dsh-autoeda\tests\plugin.test.mjs` | **PASS**；19/19 | [`plugin-test.txt`](plugin-test.txt) |
 | 旧 `kicad-wasm` M0 回归 | `node kicad-wasm\build\smoke-node.mjs` | **PASS**；8051 样例 15,893 节点，roundtrip PASS | [`kicad-wasm-m0-node.txt`](kicad-wasm-m0-node.txt) |
@@ -124,7 +124,18 @@ DSH Web React main slot (lib/client.js)
 - 故意发送 `no.such.command`，页面保留 `ok: false`、`error.code: unknown_command` 的失败信封并渲染为 `error envelope OK`；
 - React 卡片 `#autoeda-document` 显示出引擎 ABI、文档标题、版本、公司、纸张、页面尺寸、错误码与 comments；
 - 原有 M0/M1 回归同时通过：`kimath` 8/8、8051 解析 15,893 节点、鼠标拖拽后 `SEG::Intersect` 从 `[85,72]` 变为无交点、距离从 0 变为 53；
-- 截图 [`workbench.png`](workbench.png)（512,778 B）中可见状态 `Worker / WASM / autoeda_engine / React slot 已连通` 与 KiCad 文档对象卡片。
+- 截图 [`workbench.png`](workbench.png)（512,625 B）中可见状态 `Worker / WASM / autoeda_engine / React slot 已连通` 与 KiCad 文档对象卡片。
+
+## 代码审查与收尾（2026-12-28）
+
+Issue #3 的实现先提交为 `631ad53`，随后按两轴（Standards / Spec）做了一次对照审查，修正提交叠加在其上：
+
+- **Spec 轴**：0 项发现；四条验收标准逐条判定为满足（独立目标与产物、上游只读、Worker 读写真实 `TITLE_BLOCK + PAGE_INFO`、统一错误信封 + 真实浏览器冒烟）。
+- **Standards 轴**：1 项硬性违规 + 2 项判断项，均已处理：
+  1. 兼容层此前被拆成两半：`src/compat/` 只有 `wx/arrstr.h` 与 `wx/stream.h`，其余 wxBase 头文件仍从 `kicad-wasm/src/wxshim` 解析，与“兼容替身集中在 `src/compat/`”的文档约定不符。修正：把实际用到的 `config.h`、`wx/defs.h`、`wx/debug.h`、`wx/log.h`、`wx/filename.h`、`wx/file.h`、`wx/ffile.h`、`wx/string.h` 只读 fork 到 `autoeda-engine/src/compat/`（逐字复制，仅改头部注释与日志组件名），`CMakeLists.txt` 删除 `../kicad-wasm/src/wxshim` include path；`autoeda_engine` 构建不再读取 `kicad-wasm/`，`kicad-wasm/src/wxshim` 本身零改动。分工与来源见 `autoeda-engine/src/compat/README.md`。
+  2. `document.get` / `document.set` 的 `document_not_created` 前置检查重复：抽出 `requireDocument()` 帮助函数，错误码与消息格式只保留一处。
+  3. React 客户端对 `engineDocument.page` 的空值判断重复：提取局部变量 `enginePage`。
+- 修正后重新执行干净构建与下表全部验证：`autoeda_engine.wasm` 160,645 B、`autoeda_engine.js` 10,451 B，WASM SHA-256 `B5282F600C838E21C694DC263B0F67F11877C0A40DADA9D4845DB5C3212485FF`，两次干净构建哈希一致；原有 M0/M1 回归、插件测试与真实 DSH Web + 无头 Chrome 冒烟继续通过。
 
 ## 边界与后续
 

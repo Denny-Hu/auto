@@ -24,5 +24,5 @@ dragged  : {"ok":true,"intersects":false,"hit":null,"distance":53} segA={"name":
   [PASS] drag moved endpoint A to ~(95,130) — (95,130)
   [PASS] after drag SEG::Intersect has no hit — {"ok":true,"intersects":false,"hit":null,"distance":53}
   [PASS] after drag SEG::Distance > 0 — distance=53
-screenshot: C:\Users\user1\orca\projects\auto\docs\wasm-milestones\2026-12-28-autoeda-engine\workbench.png (512778 bytes)
+screenshot: C:\Users\user1\orca\projects\auto\docs\wasm-milestones\2026-12-28-autoeda-engine\workbench.png (512625 bytes)
 browser smoke (DSH React slot): PASS

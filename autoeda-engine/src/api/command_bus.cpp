@@ -98,6 +98,16 @@ bool readStringField( const Json& aRequest, const char* aField, std::string& aOu
     return true;
 }
 
+// document.get and document.set share the "document.create first" precondition.
+std::string requireDocument( const Json& aId, const Json& aCmd )
+{
+    if( documentState().created )
+        return {};
+
+    return errorEnvelope( aId, aCmd, "document_not_created",
+                          "call document.create before " + aCmd.get<std::string>() ).dump();
+}
+
 std::string handleCommand( const std::string& aRequest )
 {
     Json parsed = Json::parse( aRequest, nullptr, false );
@@ -146,26 +156,22 @@ std::string handleCommand( const std::string& aRequest )
 
     if( command == "document.get" )
     {
-        DocumentState& document = documentState();
+        std::string notCreated = requireDocument( id, cmd );
 
-        if( !document.created )
-        {
-            return errorEnvelope( id, cmd, "document_not_created",
-                                  "call document.create before document.get" ).dump();
-        }
+        if( !notCreated.empty() )
+            return notCreated;
 
-        return successEnvelope( id, cmd, documentSnapshot( document ) ).dump();
+        return successEnvelope( id, cmd, documentSnapshot( documentState() ) ).dump();
     }
 
     if( command == "document.set" )
     {
-        DocumentState& document = documentState();
+        std::string notCreated = requireDocument( id, cmd );
 
-        if( !document.created )
-        {
-            return errorEnvelope( id, cmd, "document_not_created",
-                                  "call document.create before document.set" ).dump();
-        }
+        if( !notCreated.empty() )
+            return notCreated;
+
+        DocumentState& document = documentState();
 
         std::string title, date, revision, company, paper;
         std::string validationError;

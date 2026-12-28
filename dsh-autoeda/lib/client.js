@@ -744,11 +744,12 @@ window.__ModuleLoader__.load({
         ? String(parser.root) + ' · ' + formatNumber(parser.nodes) + ' nodes'
         : '等待 KiCad sexpr 解析…'
       var engineDocumentTitle = engineDocument ? (engineDocument.title || '(untitled)') : '—'
-      var enginePaperText = engineDocument && engineDocument.page
-        ? engineDocument.page.paper + (engineDocument.page.portrait ? ' · portrait' : ' · landscape')
+      var enginePage = engineDocument && engineDocument.page
+      var enginePaperText = enginePage
+        ? enginePage.paper + (enginePage.portrait ? ' · portrait' : ' · landscape')
         : '—'
-      var enginePageSizeText = engineDocument && engineDocument.page
-        ? Math.round(engineDocument.page.widthMm) + ' × ' + Math.round(engineDocument.page.heightMm) + ' mm'
+      var enginePageSizeText = enginePage
+        ? Math.round(enginePage.widthMm) + ' × ' + Math.round(enginePage.heightMm) + ' mm'
         : '—'
       var engineErrorCode = errorEnvelope && errorEnvelope.ok === false && errorEnvelope.error
         ? errorEnvelope.error.code

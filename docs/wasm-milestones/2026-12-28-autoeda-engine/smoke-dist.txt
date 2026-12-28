@@ -10,7 +10,7 @@ declared : engine=0.1.0 emscripten=7.0.5 kicad=10.0.5
   [PASS] loader is present — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\autoeda_engine.js
   [PASS] WASM artifact is present — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\autoeda_engine.wasm
   [PASS] loader exports createAutoedaEngine
-  [PASS] WASM artifact is non-empty — 159926 bytes
+  [PASS] WASM artifact is non-empty — 160645 bytes
   [PASS] artifact directory marks the UMD loader as CommonJS — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\package.json
   [PASS] Emscripten version is not compiled into the WASM binary — absent
   [PASS] GPL-3.0-or-later license text is shipped — C:\Users\user1\orca\projects\auto\autoeda-engine\dist\LICENSE-GPL-3.0-or-later

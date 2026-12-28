@@ -362,7 +362,7 @@ NDJSON（`phase` / `stage` / `completed` / `error`），终止行之后以退出
   `kicad_wasm.js/.wasm` 与 8051 样例。证据见
   [`docs/wasm-milestones/2026-12-28-wasm-build/`](../docs/wasm-milestones/2026-12-28-wasm-build/README.md)。
 - Issue #3 独立引擎命令总线：`build.mjs --clean --publish` PASS（`autoeda_engine.js` 10,451 B /
-  `autoeda_engine.wasm` 159,926 B）；preflight **3 passed**；dist 与 prebuilt 冒烟均 PASS；
+  `autoeda_engine.wasm` 160,645 B）；preflight **3 passed**；dist 与 prebuilt 冒烟均 PASS；
   `kicad-wasm` M0/M1 回归 PASS；真实 DSH Web + Worker + 无头 Chrome 冒烟 **PASS（exit 0）**，验证
   `TITLE_BLOCK + PAGE_INFO` 读写、统一错误信封、React 文档卡片及原有拖拽链路。证据见
   [`docs/wasm-milestones/2026-12-28-autoeda-engine/`](../docs/wasm-milestones/2026-12-28-autoeda-engine/README.md)。

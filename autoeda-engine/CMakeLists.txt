@@ -58,9 +58,10 @@ add_executable( autoeda_engine
     "${CMAKE_CURRENT_SOURCE_DIR}/src/compat/compat.cpp"
 )
 
+# src/compat/ is this module's self-contained headless wxBase/stream layer; the
+# engine build never includes kicad-wasm/ (that module keeps its own wxshim).
 target_include_directories( autoeda_engine PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/compat"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../kicad-wasm/src/wxshim"
     "${KICAD_SOURCE}/libs/kimath/include"
     "${KICAD_SOURCE}/include"
     "${KICAD_SOURCE}/libs/core/include"

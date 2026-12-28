@@ -75,7 +75,9 @@ extern "C" const char* ae_command_json( const char* aRequest );
 **边界**：当前真实文档对象准确指 `TITLE_BLOCK` + `PAGE_INFO`（标题栏与纸张信息），不是完整 Eeschema
 `SCHEMATIC` / `SCH_SCREEN`，尚未包含符号、导线、网络或 `.kicad_sch` 序列化。`kicad-wasm` 与
 `kicad-source` 保持只读，新代码仅位于 `autoeda-engine/src/api/` 与 `autoeda-engine/src/compat/`；
-headless wxBase/stream 兼容替身集中在 `src/compat/`。
+headless wxBase/stream 兼容替身集中在 `src/compat/`（引擎自有、自包含：由 `kicad-wasm/src/wxshim`
+只读 fork 后独立演进，`autoeda_engine` 的 include path 不再引用 `kicad-wasm/`，详见
+[`src/compat/README.md`](src/compat/README.md)）。
 
 ## 构建与发布
 
@@ -112,7 +114,7 @@ Issue #3 的端到端实测与截图记录见
 
 ```text
 autoeda-engine/
-├─ CMakeLists.txt              # 独立目标 autoeda_engine；只读引用 kicad-source 与旧 wxshim
+├─ CMakeLists.txt              # 独立目标 autoeda_engine；只读引用 kicad-source，不引用 kicad-wasm
 ├─ versions.json               # 声明式版本事实源
 ├─ src/api/engine_api.cpp      # ABI、版本探针与 Kimath 自测探针
 ├─ src/api/command_bus.cpp     # ae_command_json 命令总线与 KiCad 文档对象桥接

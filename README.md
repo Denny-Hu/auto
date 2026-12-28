@@ -86,7 +86,7 @@ React 工作台启动时读取并严格核对 `engine 0.1.0` 等声明。原有 
 KiCad 第三方许可声明与 Emscripten 许可随包交付。
 证据见 [`docs/wasm-milestones/2026-12-28-wasm-build/`](docs/wasm-milestones/2026-12-28-wasm-build/README.md)。
 
-**Issue #3：真实 KiCad 文档对象与统一命令总线（2026-12-28）**：`autoeda_engine.wasm`（159,926 B）新增
+**Issue #3：真实 KiCad 文档对象与统一命令总线（2026-12-28）**：`autoeda_engine.wasm`（160,645 B）新增
 `ae_command_json()` 统一 JSON 命令信封与 `engine.info` / `document.create` / `document.get` /
 `document.set` 命令。Worker 懒加载引擎，在 Web Worker 中实例化 KiCad `TITLE_BLOCK` + `PAGE_INFO`，
 完成标题、日期、版本、公司、注释、纸张与方向读写；非法更新返回统一 `error` 信封并保持原有状态。
@@ -253,7 +253,7 @@ node dsh-autoeda\tests\dsh-workbench-smoke.mjs $url
 - Node 插件：**19 passed**（新增 `prebuilt/kicad-wasm` 自包含资源、`AUTOEDA_WASM_DIR` 覆盖、路由
   503/headers、`engine 0.1.0` 严格核对，以及 `npm pack` 解包后无 checkout 的端到端路由测试）
 - `autoeda-engine` preflight：**3 passed**；`build.mjs --clean --publish` PASS；`smoke-node.mjs` 与
-  `smoke-node.mjs --prebuilt` 均 PASS（WASM 159,926 B、ABI 1、KiCad `SEG::Distance` 25/25、
+  `smoke-node.mjs --prebuilt` 均 PASS（WASM 160,645 B、ABI 1、KiCad `SEG::Distance` 25/25、
   `engine.info` 与 `document.create/set/get` 信封、失败原子性、Emscripten `7.0.5` 字符串不在 WASM
   中、三份许可文件随包）
 - `kicad-wasm` 预构建交付：`build.ps1 -Publish` 实测 PASS（`kicad_wasm.js` 13,022 B /
