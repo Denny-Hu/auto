@@ -12,6 +12,7 @@ window.__ModuleLoader__.load({
 
     var PANEL_ID = 'autoeda'
     var WORKER_URL = '/autoeda-wasm/worker.js'
+    var BRIDGE_URL = '/autoeda-bridge'
     var SAMPLE_URL = '/autoeda-wasm/sample.kicad_sch'
     var VERSIONS_URL = '/autoeda-wasm/versions.json'
 
@@ -134,6 +135,17 @@ window.__ModuleLoader__.load({
 .ax-stat-value { display: block; margin-top: 5px; overflow: hidden; text-overflow: ellipsis; color: #d9ebf8; font: 650 13px/1.3 var(--ax-mono); white-space: nowrap; }
 .ax-sample-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 15px; }
 .ax-sample-note { padding: 0 18px 16px; color: #698399; font-size: 11px; line-height: 1.65; }
+.ax-edit { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 14px 10px; }
+.ax-edit-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ax-edit-field span { color: #617c92; font: 600 8px/1.3 var(--ax-mono); letter-spacing: 0.055em; text-transform: uppercase; }
+.ax-edit-field input { min-width: 0; padding: 7px 9px; border: 1px solid rgba(119, 163, 198, 0.22); border-radius: 8px; background: rgba(6, 16, 27, 0.72); color: #d9ebf8; font: 600 12px/1.3 var(--ax-mono); }
+.ax-edit-field input:focus { outline: none; border-color: rgba(88, 216, 255, 0.55); }
+.ax-edit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 14px 14px; }
+.ax-apply { padding: 8px 14px; border: 1px solid rgba(88, 216, 255, 0.4); border-radius: 8px; color: #e7f7ff; background: rgba(88, 216, 255, 0.14); font: 650 11px/1.2 var(--ax-mono); cursor: pointer; }
+.ax-apply:hover { background: rgba(88, 216, 255, 0.24); }
+.ax-apply:disabled { opacity: 0.5; cursor: default; }
+.ax-edit-note { color: #698399; font-size: 11px; line-height: 1.5; }
+.ax-edit-error { color: #ffb3bf; font: 600 11px/1.4 var(--ax-mono); }
 .ax-error { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; padding: 13px 15px; border: 1px solid rgba(255, 101, 121, 0.32); border-radius: 12px; background: rgba(61, 18, 28, 0.72); }
 .ax-error-copy { min-width: 0; color: #ffd2d9; font-size: 12px; line-height: 1.55; }
 .ax-error-copy strong { display: block; margin-bottom: 2px; font-size: 13px; }
@@ -242,6 +254,21 @@ window.__ModuleLoader__.load({
       var engineDocumentState = React.useState(null)
       var engineDocument = engineDocumentState[0]
       var setEngineDocument = engineDocumentState[1]
+      var editTitleState = React.useState('')
+      var editTitle = editTitleState[0]
+      var setEditTitle = editTitleState[1]
+      var editRevisionState = React.useState('')
+      var editRevision = editRevisionState[0]
+      var setEditRevision = editRevisionState[1]
+      var editCompanyState = React.useState('')
+      var editCompany = editCompanyState[0]
+      var setEditCompany = editCompanyState[1]
+      var editBusyState = React.useState(false)
+      var editBusy = editBusyState[0]
+      var setEditBusy = editBusyState[1]
+      var editErrorState = React.useState('')
+      var editError = editErrorState[0]
+      var setEditError = editErrorState[1]
       var errorEnvelopeState = React.useState(null)
       var errorEnvelope = errorEnvelopeState[0]
       var setErrorEnvelope = errorEnvelopeState[1]
@@ -264,6 +291,7 @@ window.__ModuleLoader__.load({
       var sizeRef = React.useRef({ width: 0, height: 0, dpr: 1 })
       var dragRef = React.useRef(null)
       var geometrySeqRef = React.useRef(0)
+      var rpcRef = React.useRef(null)
 
       // Component-scope RPC helper: pointer / wheel / resize traffic is posted
       // straight to the worker and never routed through React state.
@@ -316,6 +344,9 @@ window.__ModuleLoader__.load({
           pending.forEach(function (entry) { entry.reject(new Error(message)) })
           pending.clear()
         }
+
+        // Handle used by the DSH Remote bridge: one engine command on this very Worker.
+        rpcRef.current = function (request) { return rpc('engine.command', { request: request }) }
 
         worker.onmessage = function (event) {
           var data = event.data || {}
@@ -481,6 +512,7 @@ window.__ModuleLoader__.load({
           disposed = true
           rejectPending('WASM Worker 已停止')
           pending.clear()
+          rpcRef.current = null
           try { worker.terminate() } catch (ignored) {}
           if (workerRef.current === worker) workerRef.current = null
         }
@@ -553,6 +585,98 @@ window.__ModuleLoader__.load({
       React.useEffect(function () {
         return function () { delete window.__autoeda }
       }, [])
+
+      // Keep the human edit form in step with the shared engine document (agent edits included).
+      React.useEffect(function () {
+        if (!engineDocument) return
+        setEditTitle(engineDocument.title || '')
+        setEditRevision(engineDocument.revision || '')
+        setEditCompany(engineDocument.company || '')
+      }, [engineDocument])
+
+      // ---- DSH Remote bridge client ---------------------------------------------------
+      // While this page is open it long-polls the same-origin bridge on the DSH Web host.
+      // Each command an agent tool sends runs through rpcRef -> the SAME Worker / WASM engine
+      // instance this React UI reads and writes, so the human and the agent share one state.
+      React.useEffect(function () {
+        if (boot.phase !== 'ready') return undefined
+        var clientId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+          ? crypto.randomUUID()
+          : 'autoeda-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+        var controller = typeof AbortController === 'function' ? new AbortController() : null
+        var stopped = false
+        var wait = function (ms) {
+          return new Promise(function (resolve) { setTimeout(resolve, ms) })
+        }
+        var post = function (path, body, keepalive) {
+          return fetch(BRIDGE_URL + path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+            keepalive: keepalive === true,
+          })
+        }
+        var unregister = function () {
+          try { post('/unregister', { clientId: clientId }, true).catch(function () {}) } catch (ignored) {}
+        }
+        var deliver = async function (command) {
+          var rpcCall = rpcRef.current
+          if (!rpcCall) return
+          var request = command.request || {}
+          var envelope = null
+          try {
+            envelope = await rpcCall(request)
+          } catch (error) {
+            envelope = {
+              id: request.id === undefined ? null : request.id,
+              cmd: request.cmd === undefined ? null : request.cmd,
+              ok: false,
+              error: { code: 'worker_error', message: String((error && error.message) || error) },
+            }
+          }
+          // document.* answers carry the new snapshot: publish it to the React UI at once.
+          if (envelope && envelope.ok === true && envelope.result && envelope.result.object === 'KICAD_TITLE_BLOCK') {
+            setEngineDocument(envelope.result)
+          }
+          var status = null
+          try {
+            var statusEnvelope = await rpcCall({ id: 'bridge-status-' + command.requestId, cmd: 'engine.status' })
+            if (statusEnvelope && statusEnvelope.ok === true) status = statusEnvelope.result
+          } catch (ignored) {}
+          try {
+            await post('/result', { clientId: clientId, requestId: command.requestId, envelope: envelope, status: status }, false)
+          } catch (ignored) {}
+        }
+        var loop = async function () {
+          while (!stopped) {
+            var payload = null
+            try {
+              var response = await fetch(BRIDGE_URL + '/poll?clientId=' + encodeURIComponent(clientId), {
+                cache: 'no-store',
+                signal: controller ? controller.signal : undefined,
+              })
+              if (stopped) return
+              if (!response.ok) { await wait(800); continue }
+              payload = await response.json()
+            } catch (error) {
+              if (stopped) return
+              await wait(800)
+              continue
+            }
+            if (payload && payload.command) await deliver(payload.command)
+          }
+        }
+        loop()
+        window.addEventListener('pagehide', unregister)
+        return function () {
+          stopped = true
+          window.removeEventListener('pagehide', unregister)
+          if (controller && typeof controller.abort === 'function') {
+            try { controller.abort() } catch (ignored) {}
+          }
+          unregister()
+        }
+      }, [boot.phase, revision])
 
       React.useEffect(function () {
         var canvas = canvasRef.current
@@ -684,6 +808,35 @@ window.__ModuleLoader__.load({
         sizeRef.current = { width: 0, height: 0, dpr: 1 }
         setBoot({ phase: 'starting', status: '正在重新启动 WASM Worker…', error: null })
         setRevision(function (value) { return value + 1 })
+      }
+
+      // Human edit: document.set through the same Worker the Remote bridge drives.
+      var applyHumanEdit = function () {
+        var rpcCall = rpcRef.current
+        if (!rpcCall) {
+          setEditError('WASM Worker 尚未就绪')
+          return
+        }
+        setEditBusy(true)
+        setEditError('')
+        rpcCall({
+          id: 'human-edit-' + Date.now(),
+          cmd: 'document.set',
+          title: editTitle,
+          revision: editRevision,
+          company: editCompany,
+        }).then(function (envelope) {
+          if (envelope && envelope.ok === true && envelope.result) {
+            setEngineDocument(envelope.result)
+            setEditError('')
+          } else {
+            setEditError((envelope && envelope.error && envelope.error.message) || 'document.set 失败')
+          }
+        }).catch(function (error) {
+          setEditError(String((error && error.message) || error))
+        }).then(function () {
+          setEditBusy(false)
+        })
       }
 
       var tests = selftest && Array.isArray(selftest.tests) ? selftest.tests : []
@@ -838,6 +991,42 @@ window.__ModuleLoader__.load({
                     return h('span', { key: 'engine-comment-' + index, className: 'ax-chip' }, comment)
                   }),
                   h('span', { className: 'ax-chip' }, engineInfo ? String(engineInfo.commands.length) + ' commands' : '—'),
+                ),
+                h('div', { className: 'ax-edit', id: 'autoeda-edit' },
+                  h('label', { className: 'ax-edit-field' },
+                    h('span', null, 'title'),
+                    h('input', {
+                      id: 'autoeda-edit-title', type: 'text', value: editTitle, spellCheck: false, autoComplete: 'off',
+                      placeholder: 'TITLE_BLOCK.title',
+                      onChange: function (event) { setEditTitle(event.target.value) },
+                    }),
+                  ),
+                  h('label', { className: 'ax-edit-field' },
+                    h('span', null, 'revision'),
+                    h('input', {
+                      id: 'autoeda-edit-revision', type: 'text', value: editRevision, spellCheck: false, autoComplete: 'off',
+                      placeholder: 'A',
+                      onChange: function (event) { setEditRevision(event.target.value) },
+                    }),
+                  ),
+                  h('label', { className: 'ax-edit-field' },
+                    h('span', null, 'company'),
+                    h('input', {
+                      id: 'autoeda-edit-company', type: 'text', value: editCompany, spellCheck: false, autoComplete: 'off',
+                      placeholder: 'company',
+                      onChange: function (event) { setEditCompany(event.target.value) },
+                    }),
+                  ),
+                ),
+                h('div', { className: 'ax-edit-actions' },
+                  h('button', {
+                    type: 'button', id: 'autoeda-apply-edit', className: 'ax-apply',
+                    disabled: editBusy || !isReady,
+                    onClick: applyHumanEdit,
+                  }, editBusy ? '应用中…' : '应用编辑'),
+                  h('span', { className: 'ax-edit-note', id: 'autoeda-edit-note' },
+                    '人类在这里编辑与 Host agent 通过 Remote 桥下发的是同一个 Worker 里的 autoeda_engine 文档对象。'),
+                  editError ? h('span', { className: 'ax-edit-error', id: 'autoeda-edit-error', role: 'alert' }, editError) : null,
                 ),
                 h('div', { className: 'ax-sample-note' },
                   'document.create / document.set / document.get 通过 Worker 调用 autoeda_engine.wasm 的真实 KiCad TITLE_BLOCK 与 PAGE_INFO；故意发送未知命令得到统一失败信封：' + engineErrorCode + (engineErrorMessage ? ' — ' + engineErrorMessage : '') + '。',

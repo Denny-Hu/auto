@@ -29,6 +29,9 @@ struct DocumentState
     PAGE_INFO   page;
     bool        created = false;
     std::size_t commentCount = 0;
+    // Monotonic mutation counter: bumped by document.create and every successful
+    // document.set so a remote caller can tell snapshots apart.
+    std::size_t snapshotSeq = 0;
 
     DocumentState() : page( PAGE_SIZE_TYPE::A4, false ) {}
 };
@@ -61,7 +64,13 @@ Json engineInfo()
     return { { "abi", 1 },
              { "core", "kicad-cpp" },
              { "documentClass", "KICAD_TITLE_BLOCK+PAGE_INFO" },
-             { "commands", { "engine.info", "document.create", "document.get", "document.set", "gal.init", "gal.resize", "gal.setScene", "gal.input", "gal.wheel", "gal.state", "gal.readback" } } };
+             { "commands",
+               { "engine.info", "engine.status", "document.create", "document.get", "document.set", "gal.init", "gal.resize", "gal.setScene", "gal.input", "gal.wheel", "gal.state", "gal.readback" } } };
+}
+
+std::string snapshotRefOf( const DocumentState& aDocument )
+{
+    return "snapshot-" + std::to_string( aDocument.snapshotSeq );
 }
 
 Json documentSnapshot( const DocumentState& aDocument )
@@ -72,6 +81,7 @@ Json documentSnapshot( const DocumentState& aDocument )
         comments.push_back( aDocument.titleBlock.GetComment( static_cast<int>( i ) ).ToStdString() );
 
     return { { "object", "KICAD_TITLE_BLOCK" },
+             { "snapshotRef", snapshotRefOf( aDocument ) },
              { "title", aDocument.titleBlock.GetTitle().ToStdString() },
              { "date", aDocument.titleBlock.GetDate().ToStdString() },
              { "revision", aDocument.titleBlock.GetRevision().ToStdString() },
@@ -83,6 +93,43 @@ Json documentSnapshot( const DocumentState& aDocument )
                  { "portrait", aDocument.page.IsPortrait() },
                  { "widthMm", aDocument.page.GetWidthMM() },
                  { "heightMm", aDocument.page.GetHeightMM() } } } };
+}
+
+// ERC/DRC checks are not linked into autoeda_engine yet. The status command names
+// that boundary explicitly instead of reporting invented counts.
+Json ercDrcSummary()
+{
+    const Json pending = { { "available", false },
+                           { "status", "not_implemented" },
+                           { "errors", nullptr },
+                           { "warnings", nullptr } };
+
+    return { { "erc", pending }, { "drc", pending } };
+}
+
+// Structured engine status for remote (DSH Host) callers: current stage, snapshot
+// reference, ERC/DRC summary, the live document object and next executable actions.
+Json engineStatus()
+{
+    const DocumentState& document = documentState();
+
+    Json status = { { "stage", document.created ? "schematic" : "empty" },
+                    { "ercDrc", ercDrcSummary() } };
+
+    if( document.created )
+    {
+        status["snapshotRef"] = snapshotRefOf( document );
+        status["activeObject"] = documentSnapshot( document );
+        status["nextActions"] = Json::array( { "document.get", "document.set" } );
+    }
+    else
+    {
+        status["snapshotRef"] = nullptr;
+        status["activeObject"] = nullptr;
+        status["nextActions"] = Json::array( { "document.create" } );
+    }
+
+    return status;
 }
 
 bool readStringField( const Json& aRequest, const char* aField, std::string& aOut, std::string& aError )
@@ -146,6 +193,9 @@ std::string handleCommand( const std::string& aRequest )
     if( command == "engine.info" )
         return successEnvelope( id, cmd, engineInfo() ).dump();
 
+    if( command == "engine.status" )
+        return successEnvelope( id, cmd, engineStatus() ).dump();
+
     if( autoeda::isGalCommand( command ) )
         return autoeda::handleGalCommand( parsed );
 
@@ -156,6 +206,7 @@ std::string handleCommand( const std::string& aRequest )
         document.page = PAGE_INFO( PAGE_SIZE_TYPE::A4, false );
         document.created = true;
         document.commentCount = 0;
+        ++document.snapshotSeq;
         return successEnvelope( id, cmd, documentSnapshot( document ) ).dump();
     }
 
@@ -284,6 +335,7 @@ std::string handleCommand( const std::string& aRequest )
         document.titleBlock = nextTitleBlock;
         document.page = nextPage;
         document.commentCount = nextCommentCount;
+        ++document.snapshotSeq;
         return successEnvelope( id, cmd, documentSnapshot( document ) ).dump();
     }
 

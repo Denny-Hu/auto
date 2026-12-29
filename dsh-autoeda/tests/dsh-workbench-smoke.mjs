@@ -23,7 +23,11 @@
 //   5. real pointer drag / middle-button pan / wheel events are forwarded to
 //      the engine: the drag moves endpoint A (20,30) -> (95,130) in engine
 //      state, flips the Worker SEG::Intersect result from intersecting to
-//      separated, and the engine counters/camera observe pan + zoom.
+//      separated, and the engine counters/camera observe pan + zoom;
+//   6. (when AUTOEDA_E2E_TOKEN is set on both the dsh process and this script) the
+//      DSH Remote bridge: production kicad_* tools executed through the Host's real
+//      ctx.tools.execute reach this page's single Worker, human + agent edits share
+//      one document snapshot, and a closed page answers structured engine_unavailable.
 
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -114,6 +118,33 @@ function check(name, pass, detail) {
   console.log(`  [${pass ? 'PASS' : 'FAIL'}] ${name}${detail ? ' — ' + detail : ''}`)
 }
 
+// ---- DSH Remote bridge (issue #19) test helpers -------------------------------------------
+// hostTool() drives the REAL DSH tool registry (ctx.tools.execute) on the running Host through
+// the test-only /autoeda-bridge/e2e/tool hook, which only exists when AUTOEDA_E2E_TOKEN is set
+// on the dsh process. The tools are the production kicad_* definitions from lib/index.js.
+const e2eToken = process.env.AUTOEDA_E2E_TOKEN ?? ''
+const runRemoteBridge = e2eToken !== '' && process.env.AUTOEDA_E2E_SKIP !== '1'
+
+async function hostTool(name, args = {}) {
+  const response = await fetch(origin + '/autoeda-bridge/e2e/tool', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-autoeda-e2e-token': e2eToken },
+    body: JSON.stringify({ name, arguments: args }),
+  })
+  const payload = await response.json()
+  if (response.status !== 200 || payload.ok !== true) {
+    throw new Error('host tool ' + name + ' failed: status=' + response.status + ' ' + JSON.stringify(payload).slice(0, 400))
+  }
+  const result = payload.outcome?.results?.[0]?.result
+  if (!result) throw new Error('host tool ' + name + ' returned no tool result: ' + JSON.stringify(payload).slice(0, 400))
+  return result
+}
+
+async function bridgeStatus() {
+  const response = await fetch(origin + '/autoeda-bridge/status', { cache: 'no-store' })
+  return response.json()
+}
+
 try {
   const target = await getPageTarget()
   ws = new WebSocket(target.webSocketDebuggerUrl)
@@ -180,10 +211,34 @@ try {
     if (entryText) break
   }
   check('sidebar entry "EDA 工作台" registered by slot', entryText !== null, entryText ?? 'not found')
+  // DSH web shows first-run modals (login prompt / preview notice) a few seconds
+  // after load. They cover the viewport and swallow real pointer events, so
+  // dismiss them the way a person would and wait until the canvas is reachable.
+  async function dismissFirstRunModals() {
+    return evaluate(`(() => {
+      let dismissed = 0
+      for (const dialog of [...document.querySelectorAll('[role="dialog"]')]) {
+        const buttons = [...dialog.querySelectorAll('button')]
+        const target = buttons.find((node) => (node.textContent || '').trim() === '继续')
+          ?? buttons.find((node) => (node.getAttribute('aria-label') || '') === '关闭' || (node.textContent || '').trim() === '关闭')
+        if (target) { target.click(); dismissed++ }
+      }
+      return dismissed
+    })()`)
+  }
   if (!entryText) {
     const buttonTexts = await evaluate(`[...document.querySelectorAll('button')].map((node) => (node.getAttribute('aria-label') || node.textContent || '').trim()).filter(Boolean).slice(0, 24)`)
     console.log('  buttons :', JSON.stringify(buttonTexts))
     throw new Error('sidebar entry not found')
+  }
+
+  // 1b. Remote bridge with the workbench NOT mounted yet: the Host must answer
+  // engine_unavailable instead of starting a second engine.
+  if (runRemoteBridge) {
+    const beforeMount = await hostTool('kicad_doctor')
+    check('Remote bridge: kicad_doctor before EDA 工作台 mounts returns structured engine_unavailable',
+      beforeMount.value?.ok === false && beforeMount.value?.source === 'autoeda-bridge' && beforeMount.value?.error?.code === 'engine_unavailable',
+      JSON.stringify(beforeMount.value?.error).slice(0, 160))
   }
 
   // 2. Click it: the layout renders the keyed `main` slot, mounting the workbench.
@@ -324,6 +379,156 @@ try {
     galProbe.mainContexts.filter((entry) => entry.id === 'autoeda-scene').length === 0,
     JSON.stringify(galProbe))
 
+
+  // ---- DSH Remote bridge (issue #19): Host agent tools -> this page's single Worker --------
+  // Every hostTool() call runs the production kicad_* tool on the DSH Host (ctx.tools.execute)
+  // and travels over /autoeda-bridge to the long-poll on this page, which forwards it to the one
+  // autoeda_engine.wasm Worker the human UI is looking at.
+  let bridgeWait = null
+  if (runRemoteBridge) {
+    const connectDeadline = Date.now() + 10000
+    while (Date.now() < connectDeadline) {
+      bridgeWait = await bridgeStatus()
+      if (bridgeWait?.connectedClients >= 1) break
+      await sleep(100)
+    }
+    check('Remote bridge: the open workbench page is connected to the Host bridge',
+      bridgeWait?.connectedClients >= 1 && bridgeWait?.route === '/autoeda-bridge', JSON.stringify(bridgeWait))
+
+    const doctor = await hostTool('kicad_doctor')
+    const dv = doctor.value
+    check('Remote bridge: kicad_doctor reaches the browser autoeda_engine.wasm Worker through ctx.tools.execute',
+      dv?.ok === true && dv.source === 'autoeda-bridge' && dv.cmd === 'engine.status' && dv.stage === 'schematic' && dv.snapshotRef === 'snapshot-2',
+      JSON.stringify({ ok: dv?.ok, source: dv?.source, cmd: dv?.cmd, stage: dv?.stage, snapshotRef: dv?.snapshotRef }))
+    check('Remote bridge: result carries stage, snapshotRef, ERC/DRC summary, active object and next actions',
+      dv?.ercDrc?.erc?.available === false && dv.ercDrc.erc.status === 'not_implemented' && dv.ercDrc.drc.status === 'not_implemented' &&
+      dv.activeObject?.object === 'KICAD_TITLE_BLOCK' && dv.activeObject?.title === '8051 最小系统' && dv.activeObject?.snapshotRef === 'snapshot-2' &&
+      Array.isArray(dv.nextActions) && dv.nextActions.includes('document.get') && dv.nextActions.includes('document.set'),
+      JSON.stringify({ erc: dv?.ercDrc?.erc, activeTitle: dv?.activeObject?.title, nextActions: dv?.nextActions }))
+    check('Remote bridge: the structured value is also rendered as the tool text content',
+      typeof doctor.content?.[0]?.text === 'string' && doctor.content[0].text.includes('"snapshotRef": "snapshot-2"') && doctor.isError === false,
+      String(doctor.content?.[0]?.text ?? '').slice(0, 80).replace(/\n/g, ' '))
+
+    // Agent edit: Host tool -> Remote bridge -> the SAME Worker the human page booted.
+    const generated = await hostTool('kicad_generate_schematic', {
+      design: {
+        title: 'Agent Title', rev: 'B', company: 'Agent Co', date: '2026-12-29', paper: 'A4',
+        comments: ['agent edit via Remote bridge'], components: [], nets: [],
+      },
+    })
+    const gv = generated.value
+    check('Remote bridge: kicad_generate_schematic writes TITLE_BLOCK fields through the browser Worker',
+      gv?.ok === true && gv.source === 'autoeda-bridge' && gv.cmd === 'document.set' && gv.snapshotRef === 'snapshot-3' &&
+      Array.isArray(gv.applied) && gv.applied.includes('title') && gv.applied.includes('revision') && gv.applied.includes('company'),
+      JSON.stringify({ ok: gv?.ok, cmd: gv?.cmd, snapshotRef: gv?.snapshotRef, applied: gv?.applied }))
+
+    let agentVisible = null
+    const agentDeadline = Date.now() + 5000
+    while (Date.now() < agentDeadline) {
+      await sleep(120)
+      agentVisible = await evaluate(`(() => {
+        const state = window.__autoeda
+        if (!state || !state.document) return null
+        const input = (id) => document.getElementById(id)?.value ?? null
+        const card = document.getElementById('autoeda-document')
+        return {
+          title: state.document.title, revision: state.document.revision, company: state.document.company,
+          snapshotRef: state.document.snapshotRef,
+          editTitle: input('autoeda-edit-title'), editRevision: input('autoeda-edit-revision'), editCompany: input('autoeda-edit-company'),
+          documentText: card ? card.textContent : '',
+        }
+      })()`)
+      if (agentVisible?.title === 'Agent Title' && agentVisible.snapshotRef === 'snapshot-3') break
+    }
+    check('human workbench shows the agent edit from the Host without any reload (same Worker)',
+      agentVisible?.title === 'Agent Title' && agentVisible.revision === 'B' && agentVisible.company === 'Agent Co' &&
+      agentVisible.snapshotRef === 'snapshot-3' && agentVisible.editTitle === 'Agent Title' && agentVisible.editRevision === 'B' &&
+      agentVisible.editCompany === 'Agent Co' &&
+      agentVisible.documentText.includes('Agent Title') && agentVisible.documentText.includes('Agent Co'),
+      JSON.stringify({ title: agentVisible?.title, revision: agentVisible?.revision, company: agentVisible?.company, snapshotRef: agentVisible?.snapshotRef }))
+
+    const doctorAfterAgent = await hostTool('kicad_doctor')
+    check('Remote bridge: the next Host call reads the snapshot the agent edit produced in that same Worker',
+      doctorAfterAgent.value?.ok === true && doctorAfterAgent.value.snapshotRef === 'snapshot-3' &&
+      doctorAfterAgent.value.activeObject?.title === 'Agent Title' && doctorAfterAgent.value.activeObject?.revision === 'B' &&
+      doctorAfterAgent.value.activeObject?.company === 'Agent Co',
+      JSON.stringify({ snapshotRef: doctorAfterAgent.value?.snapshotRef, title: doctorAfterAgent.value?.activeObject?.title }))
+
+    // Human edit: real DOM inputs + the apply button -> document.set on that same Worker.
+    const typed = await evaluate(`(() => {
+      const set = (id, value) => {
+        const input = document.getElementById(id)
+        if (!input) return false
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        setter.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        input.addEventListener('change', () => {}, { once: true })
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+        return true
+      }
+      return {
+        title: set('autoeda-edit-title', 'Human Title'),
+        revision: set('autoeda-edit-revision', 'C'),
+        company: set('autoeda-edit-company', 'Human Co'),
+      }
+    })()`)
+    check('human edit inputs exist in the workbench DOM', typed.title && typed.revision && typed.company, JSON.stringify(typed))
+    await sleep(250)
+    const typedValues = await evaluate(`['autoeda-edit-title','autoeda-edit-revision','autoeda-edit-company'].map((id) => document.getElementById(id)?.value ?? null)`)
+    check('human inputs accept the typed values (React state updated)',
+      JSON.stringify(typedValues) === JSON.stringify(['Human Title', 'C', 'Human Co']), JSON.stringify(typedValues))
+
+    await evaluate(`document.getElementById('autoeda-apply-edit').click()`)
+    let humanVisible = null
+    const humanDeadline = Date.now() + 5000
+    while (Date.now() < humanDeadline) {
+      await sleep(120)
+      humanVisible = await evaluate(`(() => {
+        const state = window.__autoeda
+        if (!state || !state.document) return null
+        const card = document.getElementById('autoeda-document')
+        return {
+          title: state.document.title, revision: state.document.revision, company: state.document.company,
+          snapshotRef: state.document.snapshotRef,
+          documentText: card ? card.textContent : '',
+          error: document.getElementById('autoeda-edit-error')?.textContent ?? '',
+        }
+      })()`)
+      if (humanVisible?.title === 'Human Title' && humanVisible.snapshotRef === 'snapshot-4') break
+    }
+    check('human edit in the workbench writes the shared Worker document (document.set -> snapshot-4)',
+      humanVisible?.title === 'Human Title' && humanVisible.revision === 'C' && humanVisible.company === 'Human Co' &&
+      humanVisible.snapshotRef === 'snapshot-4' && humanVisible.documentText.includes('Human Title') && humanVisible.error === '',
+      JSON.stringify({ title: humanVisible?.title, revision: humanVisible?.revision, company: humanVisible?.company, snapshotRef: humanVisible?.snapshotRef, error: humanVisible?.error }))
+
+    const doctorAfterHuman = await hostTool('kicad_doctor')
+    check('Remote bridge: Host agent call picks up the human edit from the same Worker (shared state both ways)',
+      doctorAfterHuman.value?.ok === true && doctorAfterHuman.value.snapshotRef === 'snapshot-4' &&
+      doctorAfterHuman.value.activeObject?.title === 'Human Title' && doctorAfterHuman.value.activeObject?.revision === 'C' &&
+      doctorAfterHuman.value.activeObject?.company === 'Human Co',
+      JSON.stringify({ snapshotRef: doctorAfterHuman.value?.snapshotRef, activeObject: doctorAfterHuman.value?.activeObject && {
+        title: doctorAfterHuman.value.activeObject.title, revision: doctorAfterHuman.value.activeObject.revision, company: doctorAfterHuman.value.activeObject.company,
+      } }))
+
+    const validated = await hostTool('kicad_validate_schematic', { schematic: 'ignored-browser-path.kicad_sch' })
+    check('Remote bridge: kicad_validate_schematic reports the honest ERC/DRC boundary from the engine status',
+      validated.value?.ok === true && validated.value.tool === 'kicad_validate_schematic' && validated.value.snapshotRef === 'snapshot-4' &&
+      validated.value.erc?.status === 'not_implemented' && validated.value.drc?.status === 'not_implemented',
+      JSON.stringify({ snapshotRef: validated.value?.snapshotRef, erc: validated.value?.erc }))
+
+    const search = await hostTool('kicad_search_symbols', { query: 'led' })
+    check('Remote bridge: browser path returns browser_unsupported instead of spawning python/kicad-cli',
+      search.value?.ok === false && search.value.source === 'autoeda-bridge' && search.value.error?.code === 'browser_unsupported' &&
+      /never starts local python or kicad-cli/.test(search.value.error?.message ?? ''),
+      JSON.stringify(search.value?.error).slice(0, 160))
+    const exported = await hostTool('kicad_export_schematic', { schematic: 'ignored-browser-path.kicad_sch' })
+    check('Remote bridge: export is not silently routed to a local kicad-cli either',
+      exported.value?.ok === false && exported.value.error?.code === 'browser_unsupported',
+      JSON.stringify(exported.value?.error).slice(0, 160))
+  } else {
+    console.log('remote bridge: skipped (set AUTOEDA_E2E_TOKEN on the dsh server and this test to run the Host tool acceptance)')
+  }
+
   // 4. Real pointer events: the React handlers forward them to the Worker; the
   // engine updates hover / drag / pan / zoom state and only returns geometry
   // to React when the drag commits on pointerup.
@@ -332,6 +537,25 @@ try {
   const from = await evaluate('window.__autoeda.worldToClient(20, 30)')
   const to = await evaluate('window.__autoeda.worldToClient(95, 130)')
   console.log('drag     : from=' + JSON.stringify(from) + ' to=' + JSON.stringify(to))
+
+  // Wait until any delayed first-run modal has appeared and been dismissed and
+  // the canvas endpoint is the top-most element under the pointer again.
+  let uncovered = false
+  let dismissedModals = 0
+  const uncoveredDeadline = Date.now() + 15000
+  while (Date.now() < uncoveredDeadline) {
+    const dismissed = await dismissFirstRunModals()
+    if (dismissed > 0) { dismissedModals += dismissed; await sleep(300) }
+    const probe = await evaluate(`(() => {
+      const canvas = document.getElementById('autoeda-scene')
+      const hit = document.elementFromPoint(${from.x}, ${from.y})
+      return { hitCanvas: hit === canvas, hitTag: hit ? hit.tagName + '.' + (typeof hit.className === 'string' ? hit.className : '') : 'none', sinceNavMs: performance.now() }
+    })()`)
+    if (probe.hitCanvas && probe.sinceNavMs > 6000) { uncovered = true; break }
+    await sleep(250)
+  }
+  check('canvas endpoint is reachable by real pointer input (no modal overlay)', uncovered, 'dismissed modals=' + dismissedModals)
+  if (!uncovered) throw new Error('a DSH modal overlay still covers the canvas endpoint')
 
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y })
   await sleep(120)
@@ -447,6 +671,33 @@ try {
     fs.mkdirSync(path.dirname(path.resolve(screenshot)), { recursive: true })
     fs.writeFileSync(screenshot, Buffer.from(shot.data, 'base64'))
     console.log('screenshot: ' + path.resolve(screenshot) + ' (' + fs.statSync(screenshot).size + ' bytes)')
+  }
+
+  // 4. Page closed: navigating away terminates the browser Worker. The Host must answer
+  // engine_unavailable (and never start a second engine or read a stale local file).
+  if (runRemoteBridge) {
+    await send('Page.navigate', { url: 'about:blank' })
+    let closedStatus = null
+    const closeDeadline = Date.now() + 5000
+    while (Date.now() < closeDeadline) {
+      await sleep(100)
+      closedStatus = await bridgeStatus()
+      if (closedStatus?.connectedClients === 0) break
+    }
+    check('Remote bridge: closing the workbench page drops the browser client from the Host bridge',
+      closedStatus?.connectedClients === 0, JSON.stringify(closedStatus))
+
+    const unavailableStart = Date.now()
+    const unavailable = await hostTool('kicad_doctor')
+    const unavailableMs = Date.now() - unavailableStart
+    check('Remote bridge: with the page closed kicad_doctor answers structured engine_unavailable (no second engine, no stale file)',
+      unavailable.value?.ok === false && unavailable.value.source === 'autoeda-bridge' && unavailable.value.error?.code === 'engine_unavailable' && unavailableMs < 5000,
+      'code=' + unavailable.value?.error?.code + ' elapsedMs=' + unavailableMs)
+
+    const unavailableAfterClose = await hostTool('kicad_generate_schematic', { design: { title: 'Must Not Apply' } })
+    check('Remote bridge: a write tool with the page closed is refused the same way',
+      unavailableAfterClose.value?.ok === false && unavailableAfterClose.value.error?.code === 'engine_unavailable',
+      JSON.stringify(unavailableAfterClose.value?.error).slice(0, 160))
   }
 
   if (consoleErrors.length) console.log('console errors: ' + JSON.stringify(consoleErrors.slice(0, 60)))

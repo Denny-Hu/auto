@@ -5,9 +5,13 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import http from 'node:http'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { apply, createTools, runSidecar, runSidecarEvents, AutoedaError, name, inject, wasmAssetFor } from '../lib/index.js'
+import {
+  apply, createTools, runSidecar, runSidecarEvents, AutoedaError, name, inject, wasmAssetFor,
+  createEngineBridge, ENGINE_BRIDGE_ROUTE, engineUnavailable,
+} from '../lib/index.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -446,6 +450,7 @@ test('wasm route serves engine metadata and gives an actionable 503 when prebuil
 
 test('apply() registers the anonymous wasm route when DSH Web injects webServer', async () => {
   const { ctx, registered } = makeCtx(os.tmpdir())
+  const routes = []
   let route
   let effectLabel
   let injectedDeps
@@ -458,6 +463,7 @@ test('apply() registers the anonymous wasm route when DSH Web injects webServer'
       },
       webServer: {
         register(value) {
+          routes.push(value)
           route = value
           return () => {}
         },
@@ -467,6 +473,14 @@ test('apply() registers the anonymous wasm route when DSH Web injects webServer'
   const dispose = apply(ctx)
   assert.deepEqual(injectedDeps, ['webServer'])
   assert.equal(effectLabel, 'autoeda: wasm assets route')
+  // DSH Remote bridge (issue #19): anonymous same-origin prefix route, registered before the
+  // wasm resource route so that last-registered route stays the one manifest tests observe.
+  assert.equal(routes.length, 2)
+  assert.equal(routes[0].kind, 'prefix')
+  assert.equal(routes[0].path, ENGINE_BRIDGE_ROUTE)
+  assert.equal(routes[0].auth, 'anonymous')
+  assert.equal(typeof routes[0].handler, 'function')
+  assert.equal(routes[0].resource, undefined)
   assert.equal(route.kind, 'prefix')
   assert.equal(route.path, '/autoeda-wasm')
   assert.equal(route.auth, 'anonymous')
@@ -540,4 +554,330 @@ test('packed plugin ships kicad-wasm prebuilt and needs no checkout', async (t) 
     assert.equal(response.headers.get('content-type'), expectedType, pathname)
   }
   dispose()
+})
+
+// ---- DSH Remote bridge (issue #19): Host agent tools -> the single browser Worker engine --------
+
+/** Real HTTP server around createEngineBridge().handle, standing in for DSH Web's webServer route. */
+async function startBridgeServer(bridge) {
+  const server = http.createServer((req, res) => { bridge.handle(req, res) })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const { port } = server.address()
+  const root = 'http://127.0.0.1:' + port + ENGINE_BRIDGE_ROUTE
+  const close = () => new Promise(resolve => server.close(resolve))
+  return { server, root, close }
+}
+
+async function waitFor(predicate, { timeoutMs = 3000, intervalMs = 20 } = {}) {
+  const deadline = Date.now() + timeoutMs
+  let last
+  while (Date.now() < deadline) {
+    last = await predicate()
+    if (last) return last
+    await new Promise(resolve => setTimeout(resolve, intervalMs))
+  }
+  throw new Error('waitFor timed out; last=' + JSON.stringify(last))
+}
+
+async function jsonRequest(url, { method = 'GET', body, headers } = {}) {
+  const response = await fetch(url, {
+    method,
+    headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  return { status: response.status, body: await response.json() }
+}
+
+test('Remote bridge: without an open workbench page every tool answers engine_unavailable and never spawns the sidecar', async () => {
+  const bridge = createEngineBridge({
+    tools: { execute: async () => { throw new Error('the bridge must not start a second engine') } },
+    e2eToken: '',
+  })
+  let ensured = 0
+  const ctx = {
+    tools: { register() { return () => {} } },
+    workingDirectory: { async ensure() { ensured++; return os.tmpdir() } },
+  }
+  const tools = new Map(createTools(ctx, { current: bridge }).map(tool => [tool.name, tool]))
+
+  for (const toolName of ['kicad_doctor', 'kicad_validate_schematic']) {
+    const value = await tools.get(toolName).execute({}, agentExec())
+    assert.equal(value.ok, false, toolName)
+    assert.equal(value.source, 'autoeda-bridge', toolName)
+    assert.equal(value.error.code, 'engine_unavailable', toolName)
+    assert.match(value.error.message, /EDA 工作台/, toolName)
+  }
+  const generated = await tools.get('kicad_generate_schematic').execute({ design: { title: 'No Page' } }, agentExec())
+  assert.equal(generated.ok, false)
+  assert.equal(generated.error.code, 'engine_unavailable')
+
+  for (const [toolName, args] of [
+    ['kicad_search_symbols', { query: 'led' }],
+    ['kicad_export_schematic', { schematic: 'x.kicad_sch' }],
+  ]) {
+    const value = await tools.get(toolName).execute(args, agentExec())
+    assert.equal(value.ok, false, toolName)
+    assert.equal(value.source, 'autoeda-bridge', toolName)
+    assert.equal(value.error.code, 'browser_unsupported', toolName)
+    assert.match(value.error.message, /never starts local python or kicad-cli/, toolName)
+  }
+
+  assert.equal(ensured, 0, 'the browser path must not resolve a working directory or spawn python/kicad-cli')
+  assert.deepEqual(await bridge.execute({ id: 'x', cmd: 'engine.status' }), engineUnavailable())
+  assert.deepEqual(engineUnavailable(), {
+    ok: false,
+    source: 'autoeda-bridge',
+    error: { code: 'engine_unavailable', message: engineUnavailable().error.message },
+  })
+  bridge.dispose()
+  assert.equal((await bridge.execute({ id: 'y', cmd: 'engine.status' })).error.code, 'engine_unavailable')
+})
+
+test('Remote bridge: one HTTP long-poll client receives the tool command and returns a structured engine snapshot', async (t) => {
+  const bridge = createEngineBridge({ e2eToken: '', pollTimeoutMs: 2000, executeTimeoutMs: 3000 })
+  const { root, close } = await startBridgeServer(bridge)
+  t.after(async () => { bridge.dispose(); await close() })
+
+  // Nobody is polling yet: the call is answered immediately, never queued for a page that may not exist.
+  assert.deepEqual(await bridge.execute({ id: 'early', cmd: 'engine.status' }, { timeoutMs: 1000 }), engineUnavailable())
+
+  const polled = fetch(root + '/poll?clientId=page-A').then(response => response.json())
+  await waitFor(async () => (await jsonRequest(root + '/status')).body.connectedClients === 1)
+  const status = (await jsonRequest(root + '/status')).body
+  assert.equal(status.ok, true)
+  assert.equal(status.route, ENGINE_BRIDGE_ROUTE)
+
+  const call = bridge.execute({ id: 'doctor-1', cmd: 'engine.status' }, { timeoutMs: 3000 })
+  const poll = await polled
+  assert.equal(poll.ok, true)
+  assert.equal(poll.command.request.cmd, 'engine.status')
+  assert.equal(poll.command.request.id, 'doctor-1')
+  assert.match(poll.command.requestId, /^bridge-\d+$/)
+
+  const snapshot = {
+    stage: 'schematic',
+    snapshotRef: 'snapshot-2',
+    ercDrc: {
+      erc: { available: false, status: 'not_implemented', errors: null, warnings: null },
+      drc: { available: false, status: 'not_implemented', errors: null, warnings: null },
+    },
+    activeObject: { object: 'KICAD_TITLE_BLOCK', snapshotRef: 'snapshot-2', title: '8051', revision: 'A' },
+    nextActions: ['document.get', 'document.set'],
+  }
+  const envelope = { id: 'doctor-1', cmd: 'engine.status', ok: true, result: snapshot }
+
+  // A different page cannot settle another page's call.
+  const wrong = await jsonRequest(root + '/result', {
+    method: 'POST',
+    body: { clientId: 'page-B', requestId: poll.command.requestId, envelope, status: snapshot },
+  })
+  assert.deepEqual(wrong.body, { ok: true, delivered: false, reason: 'client_mismatch' })
+
+  const right = await jsonRequest(root + '/result', {
+    method: 'POST',
+    body: { clientId: 'page-A', requestId: poll.command.requestId, envelope, status: snapshot },
+  })
+  assert.deepEqual(right.body, { ok: true, delivered: true })
+
+  assert.deepEqual(await call, {
+    ok: true,
+    source: 'autoeda-bridge',
+    id: 'doctor-1',
+    cmd: 'engine.status',
+    stage: 'schematic',
+    snapshotRef: 'snapshot-2',
+    ercDrc: snapshot.ercDrc,
+    activeObject: snapshot.activeObject,
+    nextActions: ['document.get', 'document.set'],
+    result: snapshot,
+  })
+
+  // A failure envelope from the engine is forwarded as a structured failure, not thrown.
+  const secondPoll = fetch(root + '/poll?clientId=page-A').then(response => response.json())
+  await waitFor(async () => (await jsonRequest(root + '/status')).body.connectedClients === 1)
+  const failing = bridge.execute({ id: 'set-1', cmd: 'document.set', title: 'x' }, { timeoutMs: 3000 })
+  const second = await secondPoll
+  assert.equal(second.command.request.cmd, 'document.set')
+  const failureEnvelope = { id: 'set-1', cmd: 'document.set', ok: false, error: { code: 'document_not_created', message: 'no document' } }
+  await jsonRequest(root + '/result', {
+    method: 'POST',
+    body: { clientId: 'page-A', requestId: second.command.requestId, envelope: failureEnvelope, status: null },
+  })
+  assert.deepEqual(await failing, {
+    ok: false,
+    source: 'autoeda-bridge',
+    id: 'set-1',
+    cmd: 'document.set',
+    error: { code: 'document_not_created', message: 'no document' },
+  })
+})
+
+test('Remote bridge: closing the workbench page settles calls as engine_unavailable instead of waiting or starting another engine', async (t) => {
+  const bridge = createEngineBridge({ e2eToken: '', pollTimeoutMs: 5000, executeTimeoutMs: 10_000 })
+  const { root, close } = await startBridgeServer(bridge)
+  t.after(async () => { bridge.dispose(); await close() })
+
+  // 1. the page goes away (pagehide/unregister) while a call is in flight for it
+  const polled = fetch(root + '/poll?clientId=page-C').then(response => response.json())
+  await waitFor(async () => (await jsonRequest(root + '/status')).body.connectedClients === 1)
+  const call = bridge.execute({ id: 'queued-1', cmd: 'document.get' }, { timeoutMs: 10_000 })
+  const poll = await polled
+  assert.equal(poll.command.request.id, 'queued-1')
+  const unregister = await jsonRequest(root + '/unregister', { method: 'POST', body: { clientId: 'page-C' } })
+  assert.deepEqual(unregister.body, { ok: true })
+  const settled = await call
+  assert.equal(settled.ok, false)
+  assert.equal(settled.source, 'autoeda-bridge')
+  assert.equal(settled.error.code, 'engine_unavailable')
+  assert.match(settled.error.message, /页面已关闭/)
+  const afterClose = await bridge.execute({ id: 'after-close', cmd: 'engine.status' }, { timeoutMs: 10_000 })
+  assert.equal(afterClose.error.code, 'engine_unavailable')
+  assert.equal((await jsonRequest(root + '/status')).body.connectedClients, 0)
+
+  // 2. a long-poll socket that drops is treated as a closed tab too
+  const controller = new AbortController()
+  const dropped = fetch(root + '/poll?clientId=page-D', { signal: controller.signal }).catch(() => null)
+  await waitFor(async () => (await jsonRequest(root + '/status')).body.connectedClients === 1)
+  controller.abort()
+  await dropped
+  await waitFor(async () => (await jsonRequest(root + '/status')).body.connectedClients === 0)
+  const gone = await bridge.execute({ id: 'after-drop', cmd: 'engine.status' }, { timeoutMs: 10_000 })
+  assert.equal(gone.error.code, 'engine_unavailable')
+})
+
+test('Remote bridge: /e2e/tool is disabled without AUTOEDA_E2E_TOKEN and drives ctx.tools.execute only with it', async (t) => {
+  const calls = []
+  const tools = {
+    async execute(batch) {
+      calls.push(batch)
+      return { results: [{ type: 'tool-result', toolCallId: batch.calls[0].id, value: { echoed: batch.calls[0].name } }] }
+    },
+  }
+  const locked = createEngineBridge({ tools, e2eToken: '' })
+  const { root: lockedRoot, close: closeLocked } = await startBridgeServer(locked)
+  t.after(async () => { locked.dispose(); await closeLocked() })
+  const disabled = await jsonRequest(lockedRoot + '/e2e/tool', { method: 'POST', body: { name: 'kicad_doctor' } })
+  assert.equal(disabled.status, 404)
+  assert.equal(disabled.body.error.code, 'not_found')
+  assert.equal(calls.length, 0)
+
+  const bridge = createEngineBridge({ tools, e2eToken: 'test-e2e-token' })
+  const { root, close } = await startBridgeServer(bridge)
+  t.after(async () => { bridge.dispose(); await close() })
+
+  const missing = await jsonRequest(root + '/e2e/tool', { method: 'POST', body: { name: 'kicad_doctor' } })
+  assert.equal(missing.status, 403)
+  const wrong = await jsonRequest(root + '/e2e/tool', {
+    method: 'POST', body: { name: 'kicad_doctor' }, headers: { 'x-autoeda-e2e-token': 'nope' },
+  })
+  assert.equal(wrong.status, 403)
+  assert.equal(calls.length, 0)
+
+  const ok = await jsonRequest(root + '/e2e/tool', {
+    method: 'POST',
+    body: { name: 'kicad_doctor', arguments: { verbose: true } },
+    headers: { 'x-autoeda-e2e-token': 'test-e2e-token' },
+  })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.ok, true)
+  assert.equal(ok.body.outcome.results[0].value.echoed, 'kicad_doctor')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].calls[0].type, 'tool-call')
+  assert.equal(calls[0].calls[0].name, 'kicad_doctor')
+  assert.deepEqual(JSON.parse(calls[0].calls[0].arguments), { verbose: true })
+})
+
+test('Remote bridge: browser-mode tools map onto autoeda_engine commands and report what the WASM engine cannot do', async () => {
+  const requests = []
+  let nextOutcome = null
+  const fakeBridge = {
+    async execute(request, options) {
+      requests.push({ request, options })
+      return typeof nextOutcome === 'function' ? nextOutcome(request) : nextOutcome
+    },
+  }
+  const ctx = {
+    tools: { register() { return () => {} } },
+    workingDirectory: { async ensure() { throw new Error('the browser bridge path must not touch the working directory') } },
+  }
+  const tools = new Map(createTools(ctx, { current: fakeBridge }).map(tool => [tool.name, tool]))
+
+  nextOutcome = {
+    ok: true,
+    source: 'autoeda-bridge',
+    cmd: 'engine.status',
+    stage: 'schematic',
+    snapshotRef: 'snapshot-2',
+    ercDrc: { erc: { available: false, status: 'not_implemented' }, drc: { available: false, status: 'not_implemented' } },
+    activeObject: { object: 'KICAD_TITLE_BLOCK', snapshotRef: 'snapshot-2' },
+    nextActions: ['document.get', 'document.set'],
+  }
+
+  const doctor = await tools.get('kicad_doctor').execute({}, agentExec())
+  assert.equal(doctor.ok, true)
+  assert.equal(requests.at(-1).request.cmd, 'engine.status')
+  assert.equal(typeof requests.at(-1).options.timeoutMs, 'number')
+
+  const validated = await tools.get('kicad_validate_schematic').execute({}, agentExec())
+  assert.equal(validated.tool, 'kicad_validate_schematic')
+  assert.equal(validated.erc.status, 'not_implemented')
+  assert.equal(validated.drc.status, 'not_implemented')
+  assert.equal(requests.at(-1).request.cmd, 'engine.status')
+
+  // design.rev maps to TITLE_BLOCK.revision; a cold engine retries document.set after document.create.
+  const before = requests.length
+  let sets = 0
+  nextOutcome = request => {
+    if (request.cmd === 'document.create') {
+      return { ok: true, source: 'autoeda-bridge', cmd: 'document.create', snapshotRef: 'snapshot-1', result: { object: 'KICAD_TITLE_BLOCK', snapshotRef: 'snapshot-1' } }
+    }
+    if (request.cmd === 'document.set') {
+      sets++
+      if (sets === 1) return { ok: false, source: 'autoeda-bridge', cmd: 'document.set', error: { code: 'document_not_created', message: 'no document' } }
+      return { ok: true, source: 'autoeda-bridge', cmd: 'document.set', snapshotRef: 'snapshot-2', result: { object: 'KICAD_TITLE_BLOCK', snapshotRef: 'snapshot-2' } }
+    }
+    return { ok: false, source: 'autoeda-bridge', error: { code: 'unexpected_command', message: request.cmd } }
+  }
+  const generated = await tools.get('kicad_generate_schematic').execute({
+    design: {
+      title: 'Agent Title', rev: 'B', company: 'Agent Co', date: '2026-12-29', paper: 'A4',
+      comments: ['agent edit'], components: [{ ref: 'R1' }], nets: [{ name: 'VCC' }],
+    },
+  }, agentExec())
+  const sent = requests.slice(before).map(item => item.request)
+  assert.deepEqual(sent.map(request => request.cmd), ['document.set', 'document.create', 'document.set'])
+  assert.equal(sent[0].title, 'Agent Title')
+  assert.equal(sent[0].revision, 'B')
+  assert.equal(sent[0].company, 'Agent Co')
+  assert.equal(sent[0].date, '2026-12-29')
+  assert.equal(sent[0].paper, 'A4')
+  assert.deepEqual(sent[0].comments, ['agent edit'])
+  assert.equal(sent[2].revision, 'B')
+  assert.equal(generated.ok, true)
+  assert.equal(generated.tool, 'kicad_generate_schematic')
+  assert.equal(generated.snapshotRef, 'snapshot-2')
+  assert.deepEqual(generated.applied, ['title', 'revision', 'company', 'date', 'paper', 'comments'])
+  assert.deepEqual(generated.unsupported, ['components', 'nets'])
+  assert.equal(generated.notes.length, 1)
+  assert.match(generated.notes[0], /not placed and no local python\/kicad-cli was started/)
+
+  // A design with nothing the WASM TITLE_BLOCK can hold only reports the engine status.
+  nextOutcome = {
+    ok: true,
+    source: 'autoeda-bridge',
+    cmd: 'engine.status',
+    stage: 'schematic',
+    snapshotRef: 'snapshot-2',
+    ercDrc: { erc: { available: false, status: 'not_implemented' }, drc: { available: false, status: 'not_implemented' } },
+    activeObject: { object: 'KICAD_TITLE_BLOCK', snapshotRef: 'snapshot-2' },
+    nextActions: ['document.get', 'document.set'],
+  }
+  const statusOnly = await tools.get('kicad_generate_schematic').execute({ design: { components: [{ ref: 'R1' }] } }, agentExec())
+  assert.equal(statusOnly.ok, true)
+  assert.deepEqual(statusOnly.applied, [])
+  assert.equal(statusOnly.snapshotRef, 'snapshot-2')
+  assert.equal(requests.at(-1).request.cmd, 'engine.status')
 })

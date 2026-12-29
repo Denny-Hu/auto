@@ -433,29 +433,61 @@ const TOOL_SCHEMAS = {
 
 const COMMON_DESCRIPTION_SUFFIX = ' Paths are relative to the Session working directory; files are only written inside it.'
 
-/** Build the five tool definitions registered in `apply`. */
-export function createTools(ctx) {
+/** Structured answer for a tool that has no browser-engine implementation yet. */
+function browserUnsupported(tool, feature) {
+  return {
+    ok: false,
+    source: 'autoeda-bridge',
+    tool,
+    error: {
+      code: 'browser_unsupported',
+      message: tool + ': ' + feature + ' is not available in the browser autoeda_engine.wasm Worker. '
+        + 'The browser path never starts local python or kicad-cli.',
+    },
+  }
+}
+
+/**
+ * Build the five tool definitions registered in `apply`.
+ * @param {object} ctx Cordis context with the injected services.
+ * @param {{ current: object | null }} [bridgeState] Set by `apply` once DSH Web injects `webServer`;
+ *   when present every tool goes through the Remote bridge instead of the Python sidecar.
+ */
+export function createTools(ctx, bridgeState) {
   const asRecord = value => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {})
+  let callSeq = 0
+  const nextId = prefix => prefix + '-' + (++callSeq)
+  const remoteBridge = () => (bridgeState && bridgeState.current ? bridgeState.current : null)
+  const bridgeSuffix = ' In DSH Web this tool is forwarded through the Remote bridge to the single browser autoeda_engine.wasm Worker;'
+    + ' when the EDA 工作台 page is closed it answers {ok:false,error:{code:"engine_unavailable"}} and no second engine or local file is used.'
 
   const doctor = {
     ...TOOL_SCHEMAS.kicad_doctor,
-    description: TOOL_SCHEMAS.kicad_doctor.description + COMMON_DESCRIPTION_SUFFIX,
+    description: TOOL_SCHEMAS.kicad_doctor.description + COMMON_DESCRIPTION_SUFFIX + bridgeSuffix,
     name: 'kicad_doctor',
     output: OUTPUT,
     timeoutMs: TIMEOUTS.doctor,
     async execute(_args, exec) {
+      const remote = remoteBridge()
+      if (remote) {
+        return await remote.execute(
+          { id: nextId('bridge-doctor'), cmd: 'engine.status' },
+          { timeoutMs: TIMEOUTS.doctor, signal: exec?.signal },
+        )
+      }
       return await runSidecar('doctor', {}, { signal: exec?.signal })
     },
   }
 
   const searchSymbols = {
     ...TOOL_SCHEMAS.kicad_search_symbols,
-    description: TOOL_SCHEMAS.kicad_search_symbols.description + COMMON_DESCRIPTION_SUFFIX,
+    description: TOOL_SCHEMAS.kicad_search_symbols.description + COMMON_DESCRIPTION_SUFFIX + bridgeSuffix,
     name: 'kicad_search_symbols',
     output: OUTPUT,
     timeoutMs: TIMEOUTS.search_symbols,
     async execute(rawArgs, exec) {
       const args = asRecord(rawArgs)
+      if (remoteBridge()) return browserUnsupported('kicad_search_symbols', 'searching the KiCad symbol libraries')
       const cwd = await workingDirectoryOf(ctx, exec)
       return await runSidecar('search_symbols', {
         workdir: cwd, query: args.query, library: args.library, limit: args.limit,
@@ -465,12 +497,44 @@ export function createTools(ctx) {
 
   const generateSchematic = {
     ...TOOL_SCHEMAS.kicad_generate_schematic,
-    description: TOOL_SCHEMAS.kicad_generate_schematic.description + COMMON_DESCRIPTION_SUFFIX,
+    description: TOOL_SCHEMAS.kicad_generate_schematic.description + COMMON_DESCRIPTION_SUFFIX + bridgeSuffix,
     name: 'kicad_generate_schematic',
     output: OUTPUT,
     timeoutMs: TIMEOUTS.generate,
     async execute(rawArgs, exec) {
       const args = asRecord(rawArgs)
+      const remote = remoteBridge()
+      if (remote) {
+        const design = asRecord(args.design)
+        const update = {}
+        if (typeof design.title === 'string') update.title = design.title
+        if (typeof design.rev === 'string') update.revision = design.rev
+        if (typeof design.company === 'string') update.company = design.company
+        if (typeof design.date === 'string') update.date = design.date
+        if (typeof design.paper === 'string') update.paper = design.paper
+        if (Array.isArray(design.comments) && design.comments.every(item => typeof item === 'string')) update.comments = design.comments
+        const applied = Object.keys(update)
+        const unsupported = []
+        if (Array.isArray(design.components) && design.components.length > 0) unsupported.push('components')
+        if (Array.isArray(design.nets) && design.nets.length > 0) unsupported.push('nets')
+        const notes = []
+        if (unsupported.length > 0) {
+          notes.push('browser autoeda_engine.wasm currently implements only KICAD_TITLE_BLOCK+PAGE_INFO: '
+            + unsupported.join('/') + ' were not placed and no local python/kicad-cli was started.')
+        }
+        const options = { timeoutMs: TIMEOUTS.generate, signal: exec?.signal }
+        if (applied.length === 0) {
+          const status = await remote.execute({ id: nextId('bridge-generate'), cmd: 'engine.status' }, options)
+          return { ...status, tool: 'kicad_generate_schematic', applied, unsupported, notes }
+        }
+        let outcome = await remote.execute({ id: nextId('bridge-generate'), cmd: 'document.set', ...update }, options)
+        if (outcome.ok === false && outcome.error && outcome.error.code === 'document_not_created') {
+          const created = await remote.execute({ id: nextId('bridge-generate-create'), cmd: 'document.create' }, options)
+          if (created.ok !== true) return { ...created, tool: 'kicad_generate_schematic', applied: [], unsupported, notes }
+          outcome = await remote.execute({ id: nextId('bridge-generate'), cmd: 'document.set', ...update }, options)
+        }
+        return { ...outcome, tool: 'kicad_generate_schematic', applied: outcome.ok === true ? applied : [], unsupported, notes }
+      }
       const cwd = await workingDirectoryOf(ctx, exec)
       if (args.progressive === true) {
         return await runSidecarEvents('generate_progressive', {
@@ -491,12 +555,22 @@ export function createTools(ctx) {
 
   const validateSchematic = {
     ...TOOL_SCHEMAS.kicad_validate_schematic,
-    description: TOOL_SCHEMAS.kicad_validate_schematic.description + COMMON_DESCRIPTION_SUFFIX,
+    description: TOOL_SCHEMAS.kicad_validate_schematic.description + COMMON_DESCRIPTION_SUFFIX + bridgeSuffix,
     name: 'kicad_validate_schematic',
     output: OUTPUT,
     timeoutMs: TIMEOUTS.validate,
     async execute(rawArgs, exec) {
       const args = asRecord(rawArgs)
+      const remote = remoteBridge()
+      if (remote) {
+        const status = await remote.execute(
+          { id: nextId('bridge-validate'), cmd: 'engine.status' },
+          { timeoutMs: TIMEOUTS.validate, signal: exec?.signal },
+        )
+        if (status.ok !== true) return status
+        const ercDrc = asRecord(status.ercDrc)
+        return { ...status, tool: 'kicad_validate_schematic', erc: ercDrc.erc ?? null, drc: ercDrc.drc ?? null }
+      }
       const cwd = await workingDirectoryOf(ctx, exec)
       return await runSidecar('validate', {
         workdir: cwd, schematic: args.schematic, severity: args.severity,
@@ -506,12 +580,13 @@ export function createTools(ctx) {
 
   const exportSchematic = {
     ...TOOL_SCHEMAS.kicad_export_schematic,
-    description: TOOL_SCHEMAS.kicad_export_schematic.description + COMMON_DESCRIPTION_SUFFIX,
+    description: TOOL_SCHEMAS.kicad_export_schematic.description + COMMON_DESCRIPTION_SUFFIX + bridgeSuffix,
     name: 'kicad_export_schematic',
     output: OUTPUT,
     timeoutMs: TIMEOUTS.export,
     async execute(rawArgs, exec) {
       const args = asRecord(rawArgs)
+      if (remoteBridge()) return browserUnsupported('kicad_export_schematic', 'SVG/PDF/netlist/BOM export')
       const cwd = await workingDirectoryOf(ctx, exec)
       return await runSidecar('export', {
         workdir: cwd, schematic: args.schematic, output_dir: args.output_dir, formats: args.formats,
@@ -610,6 +685,407 @@ async function serveWasmAsset(request) {
     },
   })
 }
+// ---- DSH Remote bridge: Host agent tools -> browser Worker engine ---------------------------
+
+/** Same-origin HTTP route the browser workbench long-polls (see autoeda-web/lib/client.js). */
+export const ENGINE_BRIDGE_ROUTE = '/autoeda-bridge'
+
+/** How long one browser long-poll may stay open before the bridge answers "no command". */
+const BRIDGE_POLL_TIMEOUT_MS = 20_000
+/** How long one tool call waits for the browser Worker before reporting engine_unavailable. */
+const BRIDGE_EXECUTE_TIMEOUT_MS = 30_000
+/** Largest JSON body the bridge accepts from a page. */
+const BRIDGE_MAX_BODY_BYTES = 1_000_000
+/** A page that just posted a result (or queued work) may be between two long-polls for this long. */
+const BRIDGE_CLIENT_GRACE_MS = 5_000
+/** Unreferenced clients are forgotten after this long without a poll, queue entry or pending call. */
+const BRIDGE_CLIENT_STALE_MS = 120_000
+
+const BRIDGE_CLIENT_GONE_MESSAGE = '浏览器 EDA 工作台页面的 Remote 通道已断开，autoeda_engine.wasm Worker 已随页面终止；'
+  + '请重新打开 EDA 工作台后再调用 EDA 工具。'
+
+const ENGINE_UNAVAILABLE_MESSAGE = 'EDA 工作台页面未打开：请先在 DSH Web 打开 “EDA 工作台”，让浏览器里的 autoeda_engine.wasm Worker 运行后再调用 EDA 工具。'
+  + ' Host 不会启动第二份引擎或读取本地文件。'
+
+function asPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null
+}
+
+/** Structured failure returned whenever no browser Worker can answer a tool call. */
+export function engineUnavailable(message = ENGINE_UNAVAILABLE_MESSAGE) {
+  return { ok: false, source: 'autoeda-bridge', error: { code: 'engine_unavailable', message } }
+}
+
+/** Fold the browser Worker envelope plus the engine.status snapshot into one structured tool value. */
+function normalizeBridgeOutcome(envelope, status) {
+  const record = asPlainObject(envelope)
+  if (!record) {
+    return {
+      ok: false,
+      source: 'autoeda-bridge',
+      id: null,
+      cmd: null,
+      error: { code: 'bridge_protocol_error', message: 'the browser bridge answered without a command envelope' },
+    }
+  }
+  if (record.ok !== true) {
+    const error = asPlainObject(record.error) || { code: 'engine_error', message: 'autoeda_engine returned a failure envelope' }
+    return { ok: false, source: 'autoeda-bridge', id: record.id ?? null, cmd: record.cmd ?? null, error }
+  }
+  const statusRecord = asPlainObject(status) || {}
+  const result = asPlainObject(record.result) || {}
+  const pick = (key, fallback) => (statusRecord[key] !== undefined ? statusRecord[key] : fallback)
+  return {
+    ok: true,
+    source: 'autoeda-bridge',
+    id: record.id ?? null,
+    cmd: record.cmd ?? null,
+    stage: typeof statusRecord.stage === 'string' ? statusRecord.stage : (typeof result.stage === 'string' ? result.stage : null),
+    snapshotRef: pick('snapshotRef', result.snapshotRef ?? null),
+    ercDrc: pick('ercDrc', result.ercDrc ?? null),
+    activeObject: pick('activeObject', result.activeObject ?? null),
+    nextActions: Array.isArray(statusRecord.nextActions) ? statusRecord.nextActions : (Array.isArray(result.nextActions) ? result.nextActions : []),
+    result: record.result ?? null,
+  }
+}
+
+/**
+ * Build the Host half of the Remote bridge. Tool calls are queued to whichever page currently
+ * long-polls `/autoeda-bridge/poll`; that page executes them on its one autoeda_engine.wasm
+ * Worker and posts the envelope back. Without a polling page every call settles as
+ * `engine_unavailable` — the Host never starts a second engine or reads a stale file.
+ * @param {{ tools?: { execute?: Function }, pollTimeoutMs?: number, executeTimeoutMs?: number, e2eToken?: string }} [options]
+ */
+export function createEngineBridge(options = {}) {
+  const pollTimeoutMs = options.pollTimeoutMs ?? BRIDGE_POLL_TIMEOUT_MS
+  const executeTimeoutMs = options.executeTimeoutMs ?? BRIDGE_EXECUTE_TIMEOUT_MS
+  const e2eToken = options.e2eToken ?? process.env.AUTOEDA_E2E_TOKEN ?? ''
+  const tools = options.tools
+
+  const clients = new Map()
+  const pending = new Map()
+  let sequence = 0
+  let disposed = false
+
+  function writeJson(res, status, body) {
+    if (!res || res.writableEnded || res.destroyed) return
+    let text
+    try { text = JSON.stringify(body) } catch { text = '{"ok":false,"error":{"code":"serialization_error","message":"response is not serializable"}}' }
+    try {
+      res.writeHead(status, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': Buffer.byteLength(text),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      })
+      res.end(text)
+    } catch { /* the socket disappeared between the check and the write */ }
+  }
+
+  function readJsonBody(req) {
+    return new Promise((resolve, reject) => {
+      const chunks = []
+      let size = 0
+      let failed = false
+      req.on('data', chunk => {
+        if (failed) return
+        size += chunk.length
+        if (size > BRIDGE_MAX_BODY_BYTES) {
+          failed = true
+          reject(Object.assign(new Error('request body is too large'), { status: 413 }))
+          return
+        }
+        chunks.push(chunk)
+      })
+      req.on('end', () => {
+        if (failed) return
+        const raw = Buffer.concat(chunks).toString('utf8').trim()
+        if (!raw) { resolve({}); return }
+        let parsed
+        try { parsed = JSON.parse(raw) } catch {
+          reject(Object.assign(new Error('request body must be JSON'), { status: 400 }))
+          return
+        }
+        const record = asPlainObject(parsed)
+        if (!record) {
+          reject(Object.assign(new Error('request body must be a JSON object'), { status: 400 }))
+          return
+        }
+        resolve(record)
+      })
+      req.on('error', error => { if (!failed) { failed = true; reject(error) } })
+    })
+  }
+
+  function touch(client) {
+    client.lastSeen = Date.now()
+    return client
+  }
+
+  function clientFor(clientId) {
+    if (typeof clientId !== 'string' || clientId.length === 0 || clientId.length > 200) return null
+    let client = clients.get(clientId)
+    if (!client) {
+      client = { id: clientId, poll: null, queue: [], lastSeen: Date.now() }
+      clients.set(clientId, client)
+    }
+    return client
+  }
+
+  function endPoll(client, payload, status = 200) {
+    const poll = client.poll
+    if (!poll) return
+    client.poll = null
+    if (poll.timer) clearTimeout(poll.timer)
+    writeJson(poll.res, status, payload)
+  }
+
+  function settlePending(requestId, result) {
+    const entry = pending.get(requestId)
+    if (!entry) return false
+    pending.delete(requestId)
+    if (entry.timer) clearTimeout(entry.timer)
+    if (entry.onAbort && entry.signal) {
+      try { entry.signal.removeEventListener('abort', entry.onAbort) } catch { /* ignore */ }
+    }
+    // A call that timed out or was cancelled must not stay in the page queue and execute later.
+    const owner = clients.get(entry.clientId)
+    if (owner) {
+      const index = owner.queue.findIndex(command => command.requestId === requestId)
+      if (index >= 0) owner.queue.splice(index, 1)
+    }
+    entry.resolve(result)
+    return true
+  }
+
+  function failClient(clientId, message) {
+    for (const requestId of [...pending.keys()]) {
+      const entry = pending.get(requestId)
+      if (entry && entry.clientId === clientId) settlePending(requestId, engineUnavailable(message))
+    }
+  }
+
+  function hasPendingFor(clientId) {
+    for (const entry of pending.values()) if (entry.clientId === clientId) return true
+    return false
+  }
+
+  // A page proves it is still open by holding a long-poll, by having a command queued, by having
+  // a call in flight (the gap between receiving a command and posting its result), or by having
+  // talked to the bridge within the last moments. Any other client is a tab that went away:
+  // answering engine_unavailable beats queueing work for a dead page or starting a second engine.
+  function clientIsLive(client) {
+    if (client.poll) return true
+    if (client.queue.length > 0) return true
+    if (hasPendingFor(client.id)) return true
+    return Date.now() - client.lastSeen < BRIDGE_CLIENT_GRACE_MS
+  }
+
+  function pruneClients() {
+    const cutoff = Date.now() - BRIDGE_CLIENT_STALE_MS
+    for (const [clientId, client] of [...clients]) {
+      if (client.poll || client.queue.length > 0 || hasPendingFor(clientId)) continue
+      if (client.lastSeen < cutoff) clients.delete(clientId)
+    }
+  }
+
+  function pickClient() {
+    let best = null
+    for (const client of clients.values()) {
+      if (!clientIsLive(client)) continue
+      if (!best) { best = client; continue }
+      const hasPoll = client.poll ? 1 : 0
+      const bestHasPoll = best.poll ? 1 : 0
+      if (hasPoll > bestHasPoll || (hasPoll === bestHasPoll && client.lastSeen > best.lastSeen)) best = client
+    }
+    return best
+  }
+
+  function execute(request, { timeoutMs = executeTimeoutMs, signal } = {}) {
+    if (disposed) return Promise.resolve(engineUnavailable('DSH Web 桥已卸载：浏览器 EDA 工作台当前不可用。'))
+    if (signal?.aborted) return Promise.resolve(engineUnavailable('EDA 工具调用在等待浏览器工作台之前已被取消。'))
+    const client = pickClient()
+    if (!client) return Promise.resolve(engineUnavailable())
+    const base = asPlainObject(request) || {}
+    const requestId = 'bridge-' + (++sequence)
+    const command = { requestId, request: { ...base, id: base.id ?? ('bridge-' + sequence) } }
+    return new Promise(resolve => {
+      const entry = { clientId: client.id, resolve, timer: null, signal, onAbort: null }
+      entry.timer = setTimeout(() => {
+        settlePending(requestId, engineUnavailable(
+          '浏览器 EDA 工作台在 ' + Math.round(timeoutMs / 1000) + ' 秒内没有返回结果：页面可能已关闭或 Worker 无响应。'))
+      }, timeoutMs)
+      if (typeof entry.timer?.unref === 'function') entry.timer.unref()
+      if (signal) {
+        entry.onAbort = () => settlePending(requestId, engineUnavailable('EDA 工具调用在等待浏览器工作台时被取消。'))
+        signal.addEventListener('abort', entry.onAbort, { once: true })
+      }
+      pending.set(requestId, entry)
+      touch(client)
+      if (client.poll) endPoll(client, { ok: true, command })
+      else client.queue.push(command)
+    })
+  }
+
+  async function handlePoll(req, res) {
+    const url = new URL(req.url ?? '/', 'http://autoeda.local')
+    const clientId = url.searchParams.get('clientId') ?? ''
+    if (!clientId || clientId.length > 200) {
+      writeJson(res, 400, { ok: false, error: { code: 'invalid_client', message: 'clientId query parameter is required' } })
+      return
+    }
+    if (disposed) {
+      writeJson(res, 503, { ok: false, error: { code: 'bridge_disposed', message: 'autoeda bridge is not running' } })
+      return
+    }
+    pruneClients()
+    const client = clientFor(clientId)
+    touch(client)
+    if (client.poll) endPoll(client, { ok: true, command: null })
+    const next = client.queue.shift()
+    if (next) {
+      writeJson(res, 200, { ok: true, command: next })
+      return
+    }
+    const poll = { res, timer: null }
+    client.poll = poll
+    poll.timer = setTimeout(() => {
+      if (client.poll === poll) {
+        client.poll = null
+        writeJson(res, 200, { ok: true, command: null })
+      }
+    }, pollTimeoutMs)
+    if (typeof poll.timer?.unref === 'function') poll.timer.unref()
+    const release = () => {
+      if (poll.timer) clearTimeout(poll.timer)
+      if (client.poll !== poll) return
+      // The bridge never answered this poll, so the page closed or navigated away with it.
+      client.poll = null
+      if (res.writableEnded) return
+      clients.delete(client.id)
+      failClient(client.id, BRIDGE_CLIENT_GONE_MESSAGE)
+    }
+    res.on('close', release)
+    res.on('error', release)
+  }
+
+  async function handleResult(req, res) {
+    const body = await readJsonBody(req)
+    const clientId = typeof body.clientId === 'string' ? body.clientId : ''
+    const requestId = typeof body.requestId === 'string' ? body.requestId : ''
+    if (clientId) {
+      const client = clients.get(clientId)
+      if (client) touch(client)
+    }
+    const entry = pending.get(requestId)
+    if (!entry) {
+      writeJson(res, 200, { ok: true, delivered: false, reason: 'unknown_request' })
+      return
+    }
+    if (entry.clientId !== clientId) {
+      writeJson(res, 200, { ok: true, delivered: false, reason: 'client_mismatch' })
+      return
+    }
+    settlePending(requestId, normalizeBridgeOutcome(body.envelope, body.status))
+    writeJson(res, 200, { ok: true, delivered: true })
+  }
+
+  async function handleUnregister(req, res) {
+    const body = await readJsonBody(req)
+    const clientId = typeof body.clientId === 'string' ? body.clientId : ''
+    const client = clientId ? clients.get(clientId) : undefined
+    if (client) {
+      if (client.poll) endPoll(client, { ok: true, command: null })
+      clients.delete(clientId)
+    }
+    if (clientId) {
+      failClient(clientId, '浏览器 EDA 工作台页面已关闭，autoeda_engine.wasm Worker 已随页面终止；请重新打开 EDA 工作台后再调用 EDA 工具。')
+    }
+    writeJson(res, 200, { ok: true })
+  }
+
+  function stats() {
+    let connectedClients = 0
+    for (const client of clients.values()) if (client.poll) connectedClients++
+    return { connectedClients, knownClients: clients.size, pendingRequests: pending.size }
+  }
+
+  function handleStatus(_req, res) {
+    writeJson(res, 200, { ok: true, route: ENGINE_BRIDGE_ROUTE, ...stats() })
+  }
+
+  // Test-only hook: lets the headless-Chrome acceptance drive a real ctx.tools.execute() batch
+  // without an LLM. Disabled unless AUTOEDA_E2E_TOKEN is set in the DSH process environment.
+  async function handleE2ETool(req, res) {
+    if (!e2eToken) {
+      writeJson(res, 404, { ok: false, error: { code: 'not_found', message: 'the bridge test endpoint is disabled' } })
+      return
+    }
+    const supplied = req.headers['x-autoeda-e2e-token']
+    if (typeof supplied !== 'string' || supplied !== e2eToken) {
+      writeJson(res, 403, { ok: false, error: { code: 'forbidden', message: 'invalid bridge test token' } })
+      return
+    }
+    if (!tools || typeof tools.execute !== 'function') {
+      writeJson(res, 503, { ok: false, error: { code: 'tools_unavailable', message: 'ctx.tools.execute is not available in this profile' } })
+      return
+    }
+    const body = await readJsonBody(req)
+    const name = typeof body.name === 'string' ? body.name : ''
+    if (!name) {
+      writeJson(res, 400, { ok: false, error: { code: 'invalid_body', message: 'name is required' } })
+      return
+    }
+    const args = asPlainObject(body.arguments) || {}
+    let outcome
+    try {
+      outcome = await tools.execute({
+        calls: [{ type: 'tool-call', id: 'e2e-' + (++sequence), name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(90_000),
+      })
+    } catch (error) {
+      writeJson(res, 200, { ok: false, error: { code: 'tool_execute_failed', message: error?.message ?? String(error) } })
+      return
+    }
+    writeJson(res, 200, { ok: true, outcome })
+  }
+
+  async function handle(req, res) {
+    let pathname = ENGINE_BRIDGE_ROUTE
+    try { pathname = new URL(req.url ?? '/', 'http://autoeda.local').pathname } catch { /* keep default */ }
+    const subpath = pathname === ENGINE_BRIDGE_ROUTE
+      ? ''
+      : pathname.startsWith(ENGINE_BRIDGE_ROUTE + '/') ? pathname.slice(ENGINE_BRIDGE_ROUTE.length) : pathname
+    const method = String(req.method ?? 'GET').toUpperCase()
+    try {
+      if (subpath === '/poll' && method === 'GET') { await handlePoll(req, res); return }
+      if (subpath === '/result' && method === 'POST') { await handleResult(req, res); return }
+      if (subpath === '/unregister' && method === 'POST') { await handleUnregister(req, res); return }
+      if (subpath === '/status' && method === 'GET') { handleStatus(req, res); return }
+      if (subpath === '/e2e/tool' && method === 'POST') { await handleE2ETool(req, res); return }
+      writeJson(res, 404, { ok: false, error: { code: 'not_found', message: 'unknown autoeda bridge endpoint: ' + pathname } })
+    } catch (error) {
+      const status = error?.status === 413 ? 413 : error?.status === 400 ? 400 : 500
+      const code = error?.status === 413 ? 'body_too_large' : error?.status === 400 ? 'invalid_body' : 'bridge_error'
+      writeJson(res, status, { ok: false, error: { code, message: error?.message ?? String(error) } })
+    }
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    for (const client of clients.values()) {
+      if (client.poll) endPoll(client, { ok: false, error: { code: 'bridge_disposed', message: 'autoeda bridge is shutting down' } }, 503)
+    }
+    for (const requestId of [...pending.keys()]) {
+      settlePending(requestId, engineUnavailable('DSH Web 桥已卸载：浏览器 EDA 工作台当前不可用。'))
+    }
+    clients.clear()
+  }
+
+  return { handle, execute, dispose, stats }
+}
+
 /**
  * Register the KiCad tools with a DSH profile context.
  * @param {object} ctx Cordis context with the injected `tools` and `workingDirectory` services.
@@ -619,18 +1095,38 @@ async function serveWasmAsset(request) {
 // Arrow/async functions are invoked as plain callbacks so Cordis collects that disposer
 // and unregisters the tools when the plugin fiber unloads.
 export const apply = (ctx) => {
-  const disposers = createTools(ctx).map(tool => ctx.tools.register(tool))
+  // Filled once DSH Web injects `webServer`: every EDA tool then goes through the browser bridge.
+  const bridgeState = { current: null }
+  const disposers = createTools(ctx, bridgeState).map(tool => ctx.tools.register(tool))
   // Web profiles add `webServer`; other profiles (and the unit-test fake) do not.
   // Keep `inject` unchanged so the five tools remain usable outside DSH Web.
   if (typeof ctx.inject === 'function') {
     ctx.inject(['webServer'], webCtx => {
       webCtx.effect(
-        () => webCtx.webServer.register({
-          kind: 'prefix',
-          path: WASM_ROUTE,
-          auth: 'anonymous',
-          resource: serveWasmAsset,
-        }),
+        () => {
+          const bridge = createEngineBridge({ tools: ctx.tools })
+          bridgeState.current = bridge
+          // Register the bridge first and keep the wasm resource route last: the resource route
+          // stays the one the manifest/package tests observe.
+          const disposeBridge = webCtx.webServer.register({
+            kind: 'prefix',
+            path: ENGINE_BRIDGE_ROUTE,
+            auth: 'anonymous',
+            handler: (req, res) => bridge.handle(req, res),
+          })
+          const disposeWasm = webCtx.webServer.register({
+            kind: 'prefix',
+            path: WASM_ROUTE,
+            auth: 'anonymous',
+            resource: serveWasmAsset,
+          })
+          return () => {
+            try { if (typeof disposeBridge === 'function') disposeBridge() } catch { /* already disposed */ }
+            try { if (typeof disposeWasm === 'function') disposeWasm() } catch { /* already disposed */ }
+            bridge.dispose()
+            if (bridgeState.current === bridge) bridgeState.current = null
+          }
+        },
         'autoeda: wasm assets route',
       )
     })
