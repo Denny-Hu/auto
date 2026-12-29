@@ -2,16 +2,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import http from 'node:http'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { createHash } from 'node:crypto'
 import {
   apply, createTools, runSidecar, runSidecarEvents, AutoedaError, name, inject, wasmAssetFor,
   createEngineBridge, ENGINE_BRIDGE_ROUTE, engineUnavailable,
 } from '../lib/index.js'
+import { bundleChecksum, canonicalJson, createSessionExportHandler, EXPORT_DIR, EXPORT_ROUTE, EXPORT_SCHEMA, EXPORT_SCHEMA_VERSION, MAX_BODY_BYTES, resolveSessionCwd, validateExportRequest } from '../lib/session-export.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -415,14 +417,16 @@ test('wasm route serves engine metadata and gives an actionable 503 when prebuil
     rmSync(engineRoot, { recursive: true, force: true })
   })
   const { ctx } = makeCtx(os.tmpdir())
-  let route
+  const routes = []
   ctx.inject = (deps, callback) => {
     callback({
       effect(factory) { factory() },
-      webServer: { register(value) { route = value; return () => {} } },
+      webServer: { register(value) { routes.push(value); return () => {} } },
     })
   }
   const dispose = apply(ctx)
+  const route = routes.find((item) => item.kind === 'prefix' && item.path === '/autoeda-wasm')
+  assert.ok(route && typeof route.resource === 'function', 'wasm prefix route was not registered')
 
   const missing = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/versions.json'))
   assert.equal(missing.status, 503)
@@ -451,20 +455,18 @@ test('wasm route serves engine metadata and gives an actionable 503 when prebuil
 test('apply() registers the anonymous wasm route when DSH Web injects webServer', async () => {
   const { ctx, registered } = makeCtx(os.tmpdir())
   const routes = []
-  let route
-  let effectLabel
+  const effectLabels = []
   let injectedDeps
   ctx.inject = (deps, callback) => {
     injectedDeps = deps
     callback({
       effect(factory, label) {
-        effectLabel = label
+        effectLabels.push(label)
         factory()
       },
       webServer: {
         register(value) {
           routes.push(value)
-          route = value
           return () => {}
         },
       },
@@ -472,19 +474,29 @@ test('apply() registers the anonymous wasm route when DSH Web injects webServer'
   }
   const dispose = apply(ctx)
   assert.deepEqual(injectedDeps, ['webServer'])
-  assert.equal(effectLabel, 'autoeda: wasm assets route')
+  assert.deepEqual(effectLabels, ['autoeda: wasm assets route', 'autoeda: session export route'])
   // DSH Remote bridge (issue #19): anonymous same-origin prefix route, registered before the
   // wasm resource route so that last-registered route stays the one manifest tests observe.
-  assert.equal(routes.length, 2)
-  assert.equal(routes[0].kind, 'prefix')
-  assert.equal(routes[0].path, ENGINE_BRIDGE_ROUTE)
-  assert.equal(routes[0].auth, 'anonymous')
-  assert.equal(typeof routes[0].handler, 'function')
-  assert.equal(routes[0].resource, undefined)
-  assert.equal(route.kind, 'prefix')
-  assert.equal(route.path, '/autoeda-wasm')
+  assert.equal(routes.length, 3)
+  const bridgeRoute = routes.find((item) => item.kind === 'prefix' && item.path === ENGINE_BRIDGE_ROUTE)
+  assert.ok(bridgeRoute, 'remote bridge prefix route missing')
+  assert.equal(bridgeRoute.auth, 'anonymous')
+  assert.equal(typeof bridgeRoute.handler, 'function')
+  assert.equal(bridgeRoute.resource, undefined)
+  const route = routes.find((item) => item.kind === 'prefix' && item.path === '/autoeda-wasm')
+  assert.ok(route, 'wasm prefix route missing')
   assert.equal(route.auth, 'anonymous')
   assert.equal(typeof route.resource, 'function')
+
+  // Issue #18: the export route is an exact route so it wins over the prefix
+  // asset route and hands the raw Node request to the host-side file writer.
+  const exportRoute = routes.find((item) => item.path === EXPORT_ROUTE)
+  assert.ok(exportRoute, 'session export route missing')
+  assert.equal(exportRoute.kind, 'exact')
+  assert.equal(exportRoute.path, '/autoeda-wasm/session-export')
+  assert.equal(exportRoute.auth, 'anonymous')
+  assert.equal(typeof exportRoute.handler, 'function')
+  assert.equal(exportRoute.resource, undefined)
 
   const workerResponse = await route.resource(new Request('http://127.0.0.1/autoeda-wasm/worker.js'))
   assert.equal(workerResponse.status, 200)
@@ -528,19 +540,22 @@ test('packed plugin ships kicad-wasm prebuilt and needs no checkout', async (t) 
   )
   assert.ok(existsSync(kicadWasm.filePath))
 
-  let route
+  const routes = []
   const ctx = {
     tools: { register() { return () => {} } },
     workingDirectory: { async ensure() { return work } },
     inject(deps, callback) {
       callback({
         effect(factory) { factory() },
-        webServer: { register(value) { route = value; return () => {} } },
+        webServer: { register(value) { routes.push(value); return () => {} } },
       })
     },
   }
   const dispose = packedIndex.apply(ctx)
+  const route = routes.find((item) => item.kind === 'prefix' && item.path === '/autoeda-wasm')
   assert.equal(typeof route?.resource, 'function')
+  const exportRoute = routes.find((item) => item.kind === 'exact' && item.path === '/autoeda-wasm/session-export')
+  assert.equal(typeof exportRoute?.handler, 'function', 'packed plugin must ship the session export route')
   for (const [pathname, expectedType] of [
     ['/autoeda-wasm/kicad_wasm.js', 'text/javascript; charset=utf-8'],
     ['/autoeda-wasm/kicad_wasm.wasm', 'application/wasm'],
@@ -554,6 +569,233 @@ test('packed plugin ships kicad-wasm prebuilt and needs no checkout', async (t) 
     assert.equal(response.headers.get('content-type'), expectedType, pathname)
   }
   dispose()
+})
+
+
+// ---------------------------------------------------------------------------
+// Issue #18: host-side OPFS export endpoint (dsh-autoeda/lib/session-export.js)
+// ---------------------------------------------------------------------------
+
+function makeExportBundle(overrides = {}) {
+  const bundle = {
+    schema: EXPORT_SCHEMA,
+    schemaVersion: EXPORT_SCHEMA_VERSION,
+    designId: '8051-min-system',
+    sessionId: 'session-test-1',
+    exportedAt: '2026-12-29T08:00:00.000Z',
+    document: {
+      title: 'OPFS 恢复验证',
+      date: '2026-12-28',
+      revision: 'B',
+      company: 'AutoEDA x DSH',
+      comments: ['generated in browser', 'KiCad TITLE_BLOCK / PAGE_INFO'],
+      paper: 'A4',
+      portrait: false,
+    },
+    segments: [
+      { name: 'A', color: '#58d8ff', x1: 95, y1: 130, x2: 150, y2: 115 },
+      { name: 'B', color: '#ffb45e', x1: 20, y1: 115, x2: 150, y2: 30 },
+    ],
+    currentSnapshot: { seq: 2, file: 'snapshot-000002.json', checksum: 'ab'.repeat(32), createdAt: '2026-12-29T07:59:00.000Z' },
+    timeline: [
+      { seq: 1, stageId: '01', stageName: 'SCH', note: 'initial baseline', snapshotSeq: 1, at: '2026-12-29T07:58:00.000Z' },
+    ],
+    ...overrides,
+  }
+  bundle.checksum = bundleChecksum(bundle)
+  return bundle
+}
+
+function makeSessionExportCtx(rootDir, extra = {}) {
+  const services = {
+    sandboxPolicy: { resolve: () => ({ workspaceRoot: rootDir }) },
+    sessions: { get: (id) => (id === 'session-test-1' ? { id, seq: 0 } : undefined) },
+    workingDirectory: { host: () => undefined },
+    ...extra,
+  }
+  return {
+    ...services,
+    get(name) { return services[name] },
+  }
+}
+
+async function startExportServer(handler) {
+  const server = http.createServer((req, res) => { handler(req, res) })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  return {
+    server,
+    url: 'http://127.0.0.1:' + port + EXPORT_ROUTE,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  }
+}
+
+function postExport(url, body, headers = {}) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  })
+}
+
+test('session export writes a checksummed bundle under the session working directory and keeps earlier exports intact', async (t) => {
+  const work = mkdtempSync(path.join(os.tmpdir(), 'autoeda-export-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+  const handler = createSessionExportHandler(makeSessionExportCtx(work))
+  const server = await startExportServer(handler)
+  t.after(() => server.close())
+
+  const bundle = makeExportBundle()
+  const first = await postExport(server.url, { sessionId: bundle.sessionId, designId: bundle.designId, bundle })
+  assert.equal(first.status, 200)
+  assert.equal(first.headers.get('cache-control'), 'no-store')
+  assert.equal(first.headers.get('content-type'), 'application/json; charset=utf-8')
+  const firstText = await first.text()
+  const firstJson = JSON.parse(firstText)
+  assert.equal(firstJson.ok, true)
+  assert.equal(firstJson.schema, EXPORT_SCHEMA)
+  assert.equal(firstJson.designId, '8051-min-system')
+  assert.equal(firstJson.sessionId, 'session-test-1')
+  assert.equal(firstJson.bundleChecksum, bundle.checksum)
+  assert.match(firstJson.relativePath, /^autoeda-opfs-exports\/8051-min-system-session-test-1\/bundle-[0-9TZ-]+-[0-9a-f]{12}\.json$/)
+  // The response never leaks an absolute host path.
+  assert.equal(firstText.includes(work), false)
+  assert.equal(JSON.stringify(firstJson).includes('\\\\'), false)
+  assert.equal(/[A-Za-z]:[\\/]/.test(firstJson.relativePath), false)
+
+  const diskPath = path.join(work, ...firstJson.relativePath.split('/'))
+  assert.ok(existsSync(diskPath), 'export file missing on disk')
+  const diskBytes = readFileSync(diskPath)
+  assert.equal(diskBytes.length, firstJson.bytes)
+  assert.equal(createHash('sha256').update(diskBytes).digest('hex'), firstJson.sha256)
+  const written = JSON.parse(diskBytes.toString('utf8'))
+  assert.equal(written.checksum, bundle.checksum)
+  assert.equal(bundleChecksum(written), bundle.checksum)
+  assert.equal(written.document.title, 'OPFS 恢复验证')
+  assert.deepEqual(written.segments, bundle.segments)
+  assert.deepEqual(written.timeline, bundle.timeline)
+  assert.equal(written.currentSnapshot.seq, 2)
+  assert.equal(existsSync(path.join(work, EXPORT_DIR, '8051-min-system-session-test-1', firstJson.fileName)), true)
+
+  // A second export gets a fresh name and leaves the first file byte-identical.
+  const second = await postExport(server.url, { sessionId: bundle.sessionId, designId: bundle.designId, bundle: makeExportBundle({ exportedAt: '2026-12-29T08:01:00.000Z' }) })
+  assert.equal(second.status, 200)
+  const secondJson = await second.json()
+  assert.notEqual(secondJson.relativePath, firstJson.relativePath)
+  assert.deepEqual(readFileSync(diskPath), diskBytes)
+  assert.ok(existsSync(path.join(work, ...secondJson.relativePath.split('/'))))
+  const leftovers = []
+  for (const name of readdirSync(path.join(work, EXPORT_DIR, '8051-min-system-session-test-1'))) {
+    if (name.startsWith('.tmp-') || name.endsWith('.part')) leftovers.push(name)
+  }
+  assert.deepEqual(leftovers, [], 'temporary export files must be renamed or cleaned up')
+})
+
+test('session export rejects malformed, oversized, cross-origin and tampered requests without writing', async (t) => {
+  const work = mkdtempSync(path.join(os.tmpdir(), 'autoeda-export-reject-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+  const handler = createSessionExportHandler(makeSessionExportCtx(work))
+  const server = await startExportServer(handler)
+  t.after(() => server.close())
+  const bundle = makeExportBundle()
+
+  const get = await fetch(server.url, { method: 'GET' })
+  assert.equal(get.status, 405)
+  assert.equal(get.headers.get('allow'), 'POST')
+  assert.equal((await get.json()).error.code, 'export/method-not-allowed')
+
+  const wrongType = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' })
+  assert.equal(wrongType.status, 415)
+  assert.equal((await wrongType.json()).error.code, 'export/unsupported-media-type')
+
+  const badJson = await postExport(server.url, '{not json')
+  assert.equal(badJson.status, 400)
+  assert.equal((await badJson.json()).error.code, 'export/invalid-json')
+
+  const traversal = await postExport(server.url, { sessionId: '../escape', designId: bundle.designId, bundle: { ...bundle, sessionId: '../escape', checksum: undefined } })
+  assert.equal(traversal.status, 400)
+  assert.equal((await traversal.json()).error.code, 'export/bad-session-id')
+
+  const designTraversal = await postExport(server.url, { sessionId: bundle.sessionId, designId: '..', bundle })
+  assert.equal(designTraversal.status, 400)
+  assert.equal((await designTraversal.json()).error.code, 'export/bad-design-id')
+
+  const tampered = makeExportBundle()
+  tampered.document.title = 'tampered after checksum'
+  const tamperedResponse = await postExport(server.url, { sessionId: tampered.sessionId, designId: tampered.designId, bundle: tampered })
+  assert.equal(tamperedResponse.status, 400)
+  assert.equal((await tamperedResponse.json()).error.code, 'export/checksum-mismatch')
+
+  const mismatched = await postExport(server.url, { sessionId: 'session-other', designId: bundle.designId, bundle })
+  assert.equal(mismatched.status, 400)
+  assert.equal((await mismatched.json()).error.code, 'export/bad-bundle')
+
+  const wrongSchema = await postExport(server.url, { sessionId: bundle.sessionId, designId: bundle.designId, bundle: makeExportBundle({ schema: 'autoeda.export/v0', schemaVersion: 0 }) })
+  assert.equal(wrongSchema.status, 400)
+  assert.equal((await wrongSchema.json()).error.code, 'export/bad-schema')
+
+  const foreign = await postExport(server.url, { sessionId: bundle.sessionId, designId: bundle.designId, bundle }, { origin: 'http://evil.example' })
+  assert.equal(foreign.status, 403)
+  assert.equal((await foreign.json()).error.code, 'export/cross-origin')
+
+  const oversized = 'x'.repeat(MAX_BODY_BYTES + 1)
+  const tooLarge = await postExport(server.url, JSON.stringify({ sessionId: bundle.sessionId, designId: bundle.designId, bundle, pad: oversized }))
+  assert.equal(tooLarge.status, 413)
+  assert.equal((await tooLarge.json()).error.code, 'export/too-large')
+
+  assert.equal(existsSync(path.join(work, EXPORT_DIR)), false, 'rejected requests must not create export files')
+
+  const checked = validateExportRequest({ sessionId: bundle.sessionId, designId: bundle.designId, bundle })
+  assert.equal(checked.ok, true)
+  assert.equal(checked.sha256, createHash('sha256').update(checked.bytes).digest('hex'))
+  assert.equal(canonicalJson({ b: 1, a: [2, { d: 4, c: 3 }] }), '{"a":[2,{"c":3,"d":4}],"b":1}')
+})
+
+test('session export refuses unknown sessions and non-local exec-host sessions', async (t) => {
+  const work = mkdtempSync(path.join(os.tmpdir(), 'autoeda-export-host-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+  const bundle = makeExportBundle()
+
+  const unknownHandler = createSessionExportHandler(makeSessionExportCtx(work, { sessions: { get: () => undefined } }))
+  const unknownServer = await startExportServer(unknownHandler)
+  t.after(() => unknownServer.close())
+  const unknown = await postExport(unknownServer.url, { sessionId: bundle.sessionId, designId: bundle.designId, bundle })
+  assert.equal(unknown.status, 404)
+  assert.equal((await unknown.json()).error.code, 'export/unknown-session')
+
+  const remoteCtx = makeSessionExportCtx(work, {
+    workingDirectory: { host: () => ({ id: 'ssh-remote-1', cwd: '/home/remote/project' }) },
+  })
+  assert.deepEqual(await resolveSessionCwd(remoteCtx, 'session-test-1'), {
+    ok: false, status: 403, code: 'export/remote-session',
+    message: 'Only local DSH session working directories can receive exports',
+  })
+  const remoteServer = await startExportServer(createSessionExportHandler(remoteCtx))
+  t.after(() => remoteServer.close())
+  const remote = await postExport(remoteServer.url, { sessionId: bundle.sessionId, designId: bundle.designId, bundle })
+  assert.equal(remote.status, 403)
+  assert.equal((await remote.json()).error.code, 'export/remote-session')
+  assert.equal(existsSync(path.join(work, EXPORT_DIR)), false)
+
+  // A stored (non-live) session resolves from the persistence header cwd.
+  const storedCtx = {
+    sandboxPolicy: { resolve: () => ({ workspaceRoot: work }) },
+    sessions: { get: () => undefined },
+    sessionPersistence: { stat: async (id) => (id === 'session-test-1' ? { header: { cwd: work }, eventCount: 0 } : undefined) },
+    get(name) { return this[name] },
+  }
+  assert.deepEqual(await resolveSessionCwd(storedCtx, 'session-test-1'), { ok: true, rootDir: work })
+  assert.equal((await resolveSessionCwd(storedCtx, 'session-missing')).status, 404)
+})
+
+test('session export handler never spawns a local process', () => {
+  // Strip comments so the module's own "does not spawn" prose is not matched.
+  const source = readFileSync(path.join(ROOT, 'lib', 'session-export.js'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  assert.equal(/child_process|node:child_process|spawn\(|execFile|execSync|fork\(/.test(source), false)
+  const index = readFileSync(path.join(ROOT, 'lib', 'index.js'), 'utf8')
+  assert.match(index, /kind: 'exact',\s*path: EXPORT_ROUTE,\s*auth: 'anonymous',\s*handler: createSessionExportHandler\(webCtx\)/)
 })
 
 // ---- DSH Remote bridge (issue #19): Host agent tools -> the single browser Worker engine --------

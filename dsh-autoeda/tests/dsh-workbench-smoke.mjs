@@ -118,6 +118,51 @@ function check(name, pass, detail) {
   console.log(`  [${pass ? 'PASS' : 'FAIL'}] ${name}${detail ? ' — ' + detail : ''}`)
 }
 
+// A fresh Chrome profile lands on DSH's first-run "开始使用" login dialog (and,
+// depending on the profile, a welcome notice). Both mount a full-screen mask
+// that swallows pointer events before they reach the workbench canvas. Close
+// them through the same buttons a user would click; the workbench assertions
+// below are unchanged.
+async function dismissDshOverlays(waitMs = 8000) {
+  const deadline = Date.now() + waitMs
+  while (Date.now() < deadline) {
+    const state = await evaluate(`(() => {
+      const visible = (node) => {
+        const box = node.getBoundingClientRect()
+        const style = getComputedStyle(node)
+        return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'
+      }
+      const dialog = [...document.querySelectorAll('[role="dialog"]')].find(visible)
+      const closer = [...document.querySelectorAll('button')].find((node) => {
+        const label = (node.getAttribute('aria-label') || '').trim()
+        const text = (node.textContent || '').trim()
+        return visible(node) && (label === '关闭' || label === 'Close' || text === '关闭' || text === 'Close')
+      })
+      if (dialog && closer) {
+        const text = (dialog.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 60)
+        closer.click()
+        return { clicked: 'close-dialog', text }
+      }
+      const resume = [...document.querySelectorAll('button')].find((node) => visible(node) && (node.textContent || '').trim() === '继续')
+      if (resume) { resume.click(); return { clicked: 'continue' } }
+      const mask = [...document.querySelectorAll('*')].find((node) => {
+        if (!/mask/i.test(String(node.className || '')) || !visible(node)) return false
+        const box = node.getBoundingClientRect()
+        return box.width >= window.innerWidth * 0.6 && box.height >= window.innerHeight * 0.6
+      })
+      return { clicked: null, mask: mask ? String(mask.className) : null }
+    })()`)
+    if (state?.clicked) {
+      console.log('  overlay  : dismissed DSH ' + state.clicked + (state.text ? ' (' + state.text + ')' : ''))
+      await sleep(350)
+      continue
+    }
+    if (state && !state.mask) return true
+    await sleep(250)
+  }
+  return false
+}
+
 // ---- DSH Remote bridge (issue #19) test helpers -------------------------------------------
 // hostTool() drives the REAL DSH tool registry (ctx.tools.execute) on the running Host through
 // the test-only /autoeda-bridge/e2e/tool hook, which only exists when AUTOEDA_E2E_TOKEN is set
@@ -242,6 +287,7 @@ try {
   }
 
   // 2. Click it: the layout renders the keyed `main` slot, mounting the workbench.
+  await dismissDshOverlays(2000)
   await evaluate(`document.querySelector('[data-autoeda-smoke-entry="1"]').click()`)
 
   let snapshot = null
@@ -538,6 +584,12 @@ try {
   const to = await evaluate('window.__autoeda.worldToClient(95, 130)')
   console.log('drag     : from=' + JSON.stringify(from) + ' to=' + JSON.stringify(to))
 
+  // The first-run DSH dialog mounts a full-screen mask a few seconds after the
+  // workbench opens. Close it so the CDP mouse events land on #autoeda-scene.
+  const overlayCleared = await dismissDshOverlays(12000)
+  check('no DSH overlay intercepts the workbench canvas', overlayCleared, overlayCleared ? 'canvas reachable' : 'overlay still present')
+  await sleep(250)
+
   // Wait until any delayed first-run modal has appeared and been dismissed and
   // the canvas endpoint is the top-most element under the pointer again.
   let uncovered = false
@@ -556,6 +608,11 @@ try {
   }
   check('canvas endpoint is reachable by real pointer input (no modal overlay)', uncovered, 'dismissed modals=' + dismissedModals)
   if (!uncovered) throw new Error('a DSH modal overlay still covers the canvas endpoint')
+  const hitTarget = await evaluate(`(() => {
+    const node = document.elementFromPoint(${from.x}, ${from.y})
+    return node ? node.tagName + '#' + node.id : null
+  })()`)
+  check('pointer target at endpoint A is the workbench canvas', hitTarget === 'CANVAS#autoeda-scene', hitTarget ?? 'none')
 
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y })
   await sleep(120)

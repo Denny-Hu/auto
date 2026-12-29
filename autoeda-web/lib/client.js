@@ -28,6 +28,25 @@ window.__ModuleLoader__.load({
       { id: '04', name: 'Gerber', sub: '制造输出', mark: '后续', live: false },
     ]
 
+    // Issue #18: OPFS persistence identity + export contract shared by the
+    // worker (autoeda.opfs/v1) and the DSH host export endpoint (autoeda.export/v1).
+    var OPFS_SCHEMA = 'autoeda.opfs/v1'
+    var OPFS_VERSION = 1
+    var DESIGN_ID = '8051-min-system'
+    var EXPORT_SCHEMA = 'autoeda.export/v1'
+    var EXPORT_SCHEMA_VERSION = 1
+    var EXPORT_ENDPOINT = '/autoeda-wasm/session-export'
+    var DEFAULT_SESSION_ID = 'local'
+    var BASELINE_DOCUMENT = {
+      title: '8051 最小系统',
+      date: '2026-12-28',
+      revision: 'A',
+      company: 'AutoEDA x DSH',
+      comments: ['generated in browser', 'KiCad TITLE_BLOCK / PAGE_INFO'],
+      paper: 'A4',
+      portrait: false,
+    }
+
     var CSS = `
 .ax-shell {
   --ax-bg: #071019;
@@ -154,8 +173,39 @@ window.__ModuleLoader__.load({
 .ax-footnote { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 12px 14px; border: 1px dashed rgba(118, 164, 199, 0.17); border-radius: 11px; color: #70899e; font-size: 11px; line-height: 1.65; }
 .ax-footnote-mark { flex: 0 0 auto; margin-top: 2px; color: var(--ax-cyan); font: 700 10px/1.5 var(--ax-mono); }
 
+.ax-persistence { margin-bottom: 18px; }
+.ax-persistence-body { display: grid; gap: 12px; padding: 0 16px 16px; }
+.ax-persistence-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); gap: 10px; }
+.ax-persistence-panel { min-width: 0; padding: 11px 12px; border: 1px solid rgba(119, 163, 198, 0.13); border-radius: 11px; background: rgba(7, 17, 28, 0.64); }
+.ax-persistence-label { display: block; color: var(--ax-faint); font: 600 9px/1.3 var(--ax-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.ax-persistence-value { display: block; margin-top: 6px; color: #eaf7ff; font: 650 12px/1.45 var(--ax-mono); word-break: break-word; }
+.ax-persistence-sub { margin-top: 4px; color: #7f99ae; font: 500 10px/1.5 var(--ax-mono); word-break: break-all; }
+.ax-timeline { margin: 7px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; max-height: 132px; overflow-y: auto; }
+.ax-timeline-item { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 4px 7px; border: 1px solid rgba(119, 163, 198, 0.1); border-radius: 7px; background: rgba(6, 16, 27, 0.56); color: #c9dcec; font: 500 10px/1.45 var(--ax-mono); }
+.ax-timeline-seq { color: var(--ax-cyan); font-weight: 700; }
+.ax-timeline-note { color: #8fa8bd; }
+.ax-persistence-controls { display: grid; gap: 10px; padding-top: 2px; }
+.ax-field-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.ax-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 180px; }
+.ax-field-label { color: var(--ax-faint); font: 600 9px/1.3 var(--ax-mono); letter-spacing: 0.05em; text-transform: uppercase; }
+.ax-input { width: 100%; padding: 8px 10px; border: 1px solid rgba(125, 173, 208, 0.22); border-radius: 8px; background: rgba(5, 14, 24, 0.86); color: #e9f4fd; font: 600 12px/1.35 var(--ax-mono); outline: none; }
+.ax-input:focus { border-color: var(--ax-border-strong); box-shadow: 0 0 0 2px rgba(88, 216, 255, 0.12); }
+.ax-btn { padding: 8px 12px; border: 1px solid rgba(125, 173, 208, 0.26); border-radius: 8px; color: #d6ecfb; background: rgba(16, 40, 58, 0.72); font: 650 11px/1.2 var(--ax-mono); cursor: pointer; white-space: nowrap; }
+.ax-btn:hover { border-color: var(--ax-border-strong); background: rgba(20, 58, 82, 0.82); }
+.ax-btn.accent { border-color: rgba(88, 216, 255, 0.36); color: #e6fbff; background: linear-gradient(145deg, rgba(22, 102, 133, 0.72), rgba(13, 58, 82, 0.72)); }
+.ax-btn.good { border-color: rgba(82, 224, 164, 0.36); color: #dbfff1; background: linear-gradient(145deg, rgba(17, 88, 70, 0.66), rgba(11, 54, 46, 0.66)); }
+.ax-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.ax-persist-status { padding: 4px 9px; border: 1px solid rgba(125, 173, 208, 0.18); border-radius: 999px; color: #9db6ca; background: rgba(100, 139, 171, 0.07); font: 700 10px/1.3 var(--ax-mono); white-space: nowrap; }
+.ax-persist-status.ready { border-color: rgba(82, 224, 164, 0.28); color: #a7f4d7; background: rgba(82, 224, 164, 0.08); }
+.ax-persist-status.error { border-color: rgba(255, 101, 121, 0.34); color: #ffd2d9; background: rgba(255, 101, 121, 0.1); }
+.ax-persist-message { color: #9fb8cc; font: 500 11px/1.6 var(--ax-mono); word-break: break-word; }
+.ax-persist-message.ok { color: #a7f4d7; }
+.ax-persist-message.error { color: #ffb3be; }
+.ax-persist-corrupted { color: #ffb45e; font: 500 10px/1.55 var(--ax-mono); word-break: break-word; }
+
 @media (max-width: 1120px) {
   .ax-grid { grid-template-columns: minmax(0, 1fr); }
+  .ax-persistence-grid { grid-template-columns: minmax(0, 1fr); }
   .ax-hero { flex-direction: column; }
   .ax-hero-side { align-items: flex-start; min-width: 0; }
   .ax-version { text-align: left; }
@@ -167,6 +217,7 @@ window.__ModuleLoader__.load({
   .ax-canvas-wrap { height: 360px; margin: 0 10px; }
   .ax-geom-metrics { grid-template-columns: minmax(0, 1fr); padding: 10px; }
   .ax-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ax-field { flex: 1 1 100%; }
 }
 `
 
@@ -229,7 +280,177 @@ window.__ModuleLoader__.load({
       return declaration
     }
 
-    function AutoedaWorkbench() {
+    // -----------------------------------------------------------------------
+    // Issue #18: OPFS persistence helpers (browser side)
+    // -----------------------------------------------------------------------
+
+    // Same canonical JSON as the worker + host export validator, so one
+    // SHA-256 checksum covers a record in OPFS, the downloaded bundle and the
+    // host-side export file.
+    function canonicalJson(value) {
+      if (value === null || typeof value !== 'object') return JSON.stringify(value)
+      if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']'
+      var keys = Object.keys(value).filter(function (key) { return value[key] !== undefined }).sort()
+      return '{' + keys.map(function (key) { return JSON.stringify(key) + ':' + canonicalJson(value[key]) }).join(',') + '}'
+    }
+
+    function sha256Hex(text) {
+      return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(function (digest) {
+        return Array.from(new Uint8Array(digest), function (byte) { return byte.toString(16).padStart(2, '0') }).join('')
+      })
+    }
+
+    function padSeq(seq) {
+      return String(seq === null || seq === undefined ? 0 : seq).padStart(6, '0')
+    }
+
+    function errorText(error) {
+      return String((error && error.message) || error)
+    }
+
+    // Map the real KiCad document object (document.get) onto the persisted
+    // payload shape: TITLE_BLOCK fields + PAGE_INFO paper/portrait.
+    function documentPayloadFrom(engineDocument) {
+      var doc = engineDocument && typeof engineDocument === 'object' ? engineDocument : {}
+      // Compact snapshot payloads store paper/portrait flat; engine documents nest them under page.
+      var page = doc.page && typeof doc.page === 'object' ? doc.page : doc
+      return {
+        title: typeof doc.title === 'string' ? doc.title : '',
+        date: typeof doc.date === 'string' ? doc.date : '',
+        revision: typeof doc.revision === 'string' ? doc.revision : '',
+        company: typeof doc.company === 'string' ? doc.company : '',
+        comments: Array.isArray(doc.comments) ? doc.comments.map(function (item) { return String(item) }) : [],
+        paper: typeof page.paper === 'string' ? page.paper : 'A4',
+        portrait: page.portrait === true,
+      }
+    }
+
+    // Only accept a restored segment list that geometryRequest() can consume.
+    function normalizedSegments(value) {
+      if (!Array.isArray(value) || value.length < 2) return null
+      var out = []
+      for (var i = 0; i < value.length; i++) {
+        var item = value[i]
+        if (!item || typeof item !== 'object') return null
+        var x1 = Number(item.x1)
+        var y1 = Number(item.y1)
+        var x2 = Number(item.x2)
+        var y2 = Number(item.y2)
+        if (!(Number.isFinite(x1) && Number.isFinite(y1) && Number.isFinite(x2) && Number.isFinite(y2))) return null
+        out.push({
+          name: typeof item.name === 'string' ? item.name : '',
+          color: typeof item.color === 'string' ? item.color : '#58d8ff',
+          x1: x1, y1: y1, x2: x2, y2: y2,
+        })
+      }
+      return out
+    }
+
+    function documentSetRequest(id, document) {
+      return {
+        id: id, cmd: 'document.set',
+        title: document.title, date: document.date, revision: document.revision,
+        company: document.company, comments: document.comments,
+        paper: document.paper, portrait: document.portrait === true,
+      }
+    }
+
+    function emptyPersistence(sessionId) {
+      return {
+        phase: 'idle', available: false, persisted: null, namespace: '',
+        designId: DESIGN_ID, sessionId: sessionId || DEFAULT_SESSION_ID,
+        recoveredFrom: '', corrupted: [], snapshots: [], timeline: [],
+        current: null, workingCopy: null,
+        message: '等待 Worker 连接…', error: null, busy: false,
+        exportResult: null, downloadResult: null, hydrated: false,
+      }
+    }
+
+    // Map an opfs.load result onto the React persistence state (metadata only).
+    function persistenceFromLoad(loaded, sessionId) {
+      var data = loaded && typeof loaded === 'object' ? loaded : {}
+      var current = data.current && typeof data.current === 'object'
+        ? {
+            seq: data.current.seq, file: data.current.file, checksum: data.current.checksum,
+            createdAt: data.current.createdAt, label: data.current.label || '',
+            stageId: data.current.stageId || '', stageName: data.current.stageName || '',
+          }
+        : null
+      var workingCopy = data.workingCopy && typeof data.workingCopy === 'object'
+        ? { revision: data.workingCopy.revision, checksum: data.workingCopy.checksum, createdAt: data.workingCopy.createdAt }
+        : null
+      return {
+        phase: data.available ? 'ready' : 'unsupported',
+        available: data.available === true,
+        namespace: data.namespace || '',
+        designId: data.designKey || DESIGN_ID,
+        sessionId: data.sessionKey || sessionId || DEFAULT_SESSION_ID,
+        recoveredFrom: data.recoveredFrom || '',
+        corrupted: Array.isArray(data.corrupted) ? data.corrupted.slice() : [],
+        snapshots: Array.isArray(data.snapshots) ? data.snapshots.slice() : [],
+        timeline: Array.isArray(data.timeline) ? data.timeline.slice() : [],
+        current: current,
+        workingCopy: workingCopy,
+        hydrated: true,
+      }
+    }
+
+    // Current DSH session id from the slot's global standard props: the session
+    // retained by the main view, else the most recently updated one, else none.
+    function sessionIdFromState(state) {
+      if (!state || typeof state !== 'object') return null
+      var byId = state.byId && typeof state.byId === 'object' ? state.byId : null
+      if (byId) {
+        var list = Object.keys(byId).map(function (key) { return byId[key] }).filter(Boolean)
+        var retained = list.filter(function (item) { return item.retainedBy && (item.retainedBy.mainView || 0) > 0 })
+        if (retained.length > 0 && retained[0].id) return retained[0].id
+        var sorted = list.slice().sort(function (a, b) { return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0) })
+        if (sorted.length > 0 && sorted[0].id) return sorted[0].id
+      }
+      return Array.isArray(state.ids) && state.ids.length > 0 ? state.ids[0] : null
+    }
+
+    function fileSegment(value) {
+      var text = String(value === null || value === undefined ? '' : value).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)
+      return text.length > 0 ? text : 'session'
+    }
+
+    function shortTime(iso) {
+      if (!iso) return '—'
+      var text = String(iso)
+      return text.length >= 19 ? text.slice(11, 19) : text
+    }
+
+    // The DSH main slot hands global standard props (useSessions, ...) to the
+    // registered component; bridge them to the workbench body as a plain prop.
+    function AutoedaWorkbench(props) {
+      if (props && typeof props.useSessions === 'function') return h(AutoedaSessionsBridge, props)
+      return h(AutoedaWorkbenchBody, { sessionId: DEFAULT_SESSION_ID })
+    }
+
+    function AutoedaSessionsBridge(props) {
+      var sessionId = props.useSessions(sessionIdFromState)
+      // Issue #18: the OPFS namespace is scoped by the DSH session id. Never mount
+      // the workbench (and seed snapshot #1) under a placeholder id before DSH has
+      // resolved the real session, or a stray `local` namespace would be left behind.
+      if (!sessionId) {
+        return h('section', { id: 'autoeda-workbench', className: 'ax-shell', 'data-testid': 'autoeda-workbench' },
+          h('style', null, CSS),
+          h('div', { className: 'ax-inner' },
+            h('div', { className: 'ax-status' },
+              h('span', { className: 'ax-pulse' }),
+              h('span', { id: 'autoeda-status', 'data-testid': 'autoeda-status' }, '等待 DSH 会话…'),
+            ),
+          ),
+        )
+      }
+      return h(AutoedaWorkbenchBody, { sessionId: sessionId })
+    }
+
+    function AutoedaWorkbenchBody(props) {
+      var sessionId = (props && props.sessionId) || DEFAULT_SESSION_ID
+      var sessionIdRef = React.useRef(sessionId)
+      sessionIdRef.current = sessionId
       var bootState = React.useState({ phase: 'starting', status: '正在启动 WASM Worker…', error: null })
       var boot = bootState[0]
       var setBoot = bootState[1]
@@ -282,6 +503,23 @@ window.__ModuleLoader__.load({
       var drag = dragState[0]
       var setDrag = dragState[1]
 
+      // Issue #18: OPFS persistence state (metadata mirror of navigator.storage).
+      var persistenceState = React.useState(emptyPersistence(sessionId))
+      var persistence = persistenceState[0]
+      var setPersistence = persistenceState[1]
+      var titleState = React.useState(BASELINE_DOCUMENT.title)
+      var titleInput = titleState[0]
+      var setTitleInput = titleState[1]
+      var revisionInputState = React.useState(BASELINE_DOCUMENT.revision)
+      var revisionInput = revisionInputState[0]
+      var setRevisionInput = revisionInputState[1]
+      var stageNoteState = React.useState('')
+      var stageNote = stageNoteState[0]
+      var setStageNote = stageNoteState[1]
+      var documentMessageState = React.useState('')
+      var documentMessage = documentMessageState[0]
+      var setDocumentMessage = documentMessageState[1]
+
       var canvasRef = React.useRef(null)
       var workerRef = React.useRef(null)
       var pendingRef = React.useRef(new Map())
@@ -291,7 +529,32 @@ window.__ModuleLoader__.load({
       var sizeRef = React.useRef({ width: 0, height: 0, dpr: 1 })
       var dragRef = React.useRef(null)
       var geometrySeqRef = React.useRef(0)
+      var hydrationRef = React.useRef({ ready: false, sessionId: null })
       var rpcRef = React.useRef(null)
+      var lastSavedKeyRef = React.useRef('')
+      var actionsRef = React.useRef(null)
+      var previousSessionRef = React.useRef(sessionId)
+      var segmentsRef = React.useRef(segments)
+      segmentsRef.current = segments
+      var engineDocumentRef = React.useRef(engineDocument)
+      engineDocumentRef.current = engineDocument
+      var persistenceRef = React.useRef(persistence)
+      persistenceRef.current = persistence
+      var titleInputRef = React.useRef(titleInput)
+      titleInputRef.current = titleInput
+      var revisionInputRef = React.useRef(revisionInput)
+      revisionInputRef.current = revisionInput
+      var stageNoteRef = React.useRef(stageNote)
+      stageNoteRef.current = stageNote
+
+      // Issue #18: mutate persistence through a ref-backed setter so sequential
+      // actions in one tick (apply -> commit -> log) never read a stale snapshot.
+      var updatePersistence = function (patch) {
+        var previous = persistenceRef.current
+        var next = Object.assign({}, previous, typeof patch === 'function' ? patch(previous) : patch)
+        persistenceRef.current = next
+        setPersistence(next)
+      }
 
       // Component-scope RPC helper: pointer / wheel / resize traffic is posted
       // straight to the worker and never routed through React state.
@@ -323,6 +586,7 @@ window.__ModuleLoader__.load({
         }
       }
 
+
       React.useEffect(function () {
         var disposed = false
         var worker
@@ -345,8 +609,9 @@ window.__ModuleLoader__.load({
           pending.clear()
         }
 
-        // Handle used by the DSH Remote bridge: one engine command on this very Worker.
-        rpcRef.current = function (request) { return rpc('engine.command', { request: request }) }
+        // Persistence commands (#18) and the DSH Remote bridge / human edit (#19)
+        // both go through the one component-scope rpc() bound to this Worker.
+        rpcRef.current = rpc
 
         worker.onmessage = function (event) {
           var data = event.data || {}
@@ -387,6 +652,11 @@ window.__ModuleLoader__.load({
 
         var start = async function () {
           try {
+            // Issue #18: every (re)start begins a fresh hydration of the current session namespace.
+            var bootSession = sessionIdRef.current || DEFAULT_SESSION_ID
+            hydrationRef.current = { ready: false, sessionId: null }
+            lastSavedKeyRef.current = ''
+            updatePersistence(emptyPersistence(bootSession))
             var versionsResponse = await fetch(VERSIONS_URL, { cache: 'no-store' })
             if (!versionsResponse.ok) throw new Error('GET ' + VERSIONS_URL + ' -> HTTP ' + versionsResponse.status)
             var declared = validateDeclaration(await versionsResponse.json())
@@ -434,24 +704,123 @@ window.__ModuleLoader__.load({
             if (disposed) return
             if (!createEnvelope || createEnvelope.ok !== true) throw new Error('document.create failed')
 
-            var setEnvelope = await rpc('engine.command', {
-              request: {
-                id: 'boot-document-set', cmd: 'document.set',
-                title: '8051 最小系统', date: '2026-12-28', revision: 'A',
-                company: 'AutoEDA x DSH',
-                comments: ['generated in browser', 'KiCad TITLE_BLOCK / PAGE_INFO'],
-                paper: 'A4', portrait: false,
-              },
-            })
+            // Issue #18: read the OPFS namespace before touching the baseline document.
+            // Storage failures are caught so a broken OPFS can never block the engine boot.
+            var statusInfo = null
+            var loaded = null
+            try {
+              statusInfo = await rpc('opfs.status', {})
+            } catch (statusError) {
+              statusInfo = { available: false, error: errorText(statusError) }
+            }
             if (disposed) return
-            if (!setEnvelope || setEnvelope.ok !== true) throw new Error('document.set failed')
+            try {
+              loaded = await rpc('opfs.load', { designId: DESIGN_ID, sessionId: bootSession })
+            } catch (loadError) {
+              loaded = null
+              updatePersistence({ phase: 'error', available: false, hydrated: false, error: errorText(loadError), message: '读取 OPFS 失败：' + errorText(loadError) })
+            }
+            if (disposed) return
 
-            var documentEnvelope = await rpc('engine.command', {
-              request: { id: 'boot-document-get', cmd: 'document.get' },
-            })
-            if (disposed) return
-            if (!documentEnvelope || documentEnvelope.ok !== true) throw new Error('document.get failed')
-            setEngineDocument(documentEnvelope.result)
+            var restoredPayload = loaded && loaded.available
+              ? ((loaded.current && loaded.current.payload) || (loaded.workingCopy && loaded.workingCopy.payload) || null)
+              : null
+            var restoredDocument = restoredPayload ? documentPayloadFrom(restoredPayload.document) : null
+            var restoredSegments = restoredPayload ? normalizedSegments(restoredPayload.segments) : null
+
+            if (restoredDocument) {
+              // Restore the newest complete payload through the real command bus.
+              var restoreSet = await rpc('engine.command', {
+                request: documentSetRequest('restore-document-set', restoredDocument),
+              })
+              if (disposed) return
+              if (!restoreSet || restoreSet.ok !== true) throw new Error('restore document.set failed')
+              var restoreGet = await rpc('engine.command', {
+                request: { id: 'restore-document-get', cmd: 'document.get' },
+              })
+              if (disposed) return
+              if (!restoreGet || restoreGet.ok !== true) throw new Error('restore document.get failed')
+              setEngineDocument(restoreGet.result)
+              engineDocumentRef.current = restoreGet.result
+              setTitleInput(restoreGet.result.title || '')
+              titleInputRef.current = restoreGet.result.title || ''
+              setRevisionInput(restoreGet.result.revision || '')
+              revisionInputRef.current = restoreGet.result.revision || ''
+              var restoredSegmentList = restoredSegments || INITIAL_SEGMENTS
+              setSegments(restoredSegmentList)
+              segmentsRef.current = restoredSegmentList
+              var restoredPatch = persistenceFromLoad(loaded, bootSession)
+              var restoredSeq = loaded.current && loaded.current.seq ? '#' + loaded.current.seq : '无快照'
+              var restoredRevision = loaded.workingCopy && loaded.workingCopy.revision ? '#' + loaded.workingCopy.revision : '—'
+              updatePersistence(Object.assign({}, restoredPatch, {
+                persisted: statusInfo && statusInfo.persisted !== undefined ? statusInfo.persisted : null,
+                message: '已从 OPFS 恢复 · ' + (loaded.recoveredFrom || 'current') + ' · 当前快照 ' + restoredSeq + ' · 工作副本 ' + restoredRevision,
+                error: null,
+              }))
+              hydrationRef.current = { ready: true, sessionId: bootSession }
+              lastSavedKeyRef.current = JSON.stringify({ document: restoredDocument, segments: restoredSegmentList })
+            } else {
+              var setEnvelope = await rpc('engine.command', {
+                request: documentSetRequest('boot-document-set', BASELINE_DOCUMENT),
+              })
+              if (disposed) return
+              if (!setEnvelope || setEnvelope.ok !== true) throw new Error('document.set failed')
+
+              var documentEnvelope = await rpc('engine.command', {
+                request: { id: 'boot-document-get', cmd: 'document.get' },
+              })
+              if (disposed) return
+              if (!documentEnvelope || documentEnvelope.ok !== true) throw new Error('document.get failed')
+              setEngineDocument(documentEnvelope.result)
+              engineDocumentRef.current = documentEnvelope.result
+              setTitleInput(documentEnvelope.result.title || '')
+              titleInputRef.current = documentEnvelope.result.title || ''
+              setRevisionInput(documentEnvelope.result.revision || '')
+              revisionInputRef.current = documentEnvelope.result.revision || ''
+
+              // Fresh namespace: seed working copy, snapshot #1 and the first stage-log entry.
+              if (statusInfo && statusInfo.available) {
+                try {
+                  var baselineSegments = normalizedSegments(segmentsRef.current) || INITIAL_SEGMENTS
+                  var baselinePayload = { document: documentPayloadFrom(documentEnvelope.result), segments: baselineSegments }
+                  await rpc('opfs.saveWorkingCopy', { designId: DESIGN_ID, sessionId: bootSession, payload: baselinePayload })
+                  if (disposed) return
+                  var baselineCommit = await rpc('opfs.commitSnapshot', {
+                    designId: DESIGN_ID, sessionId: bootSession, payload: baselinePayload,
+                    label: '初始基线 · ' + (documentEnvelope.result.title || 'untitled'), stageId: '01', stageName: 'SCH',
+                  })
+                  if (disposed) return
+                  await rpc('opfs.appendStage', {
+                    designId: DESIGN_ID, sessionId: bootSession,
+                    stageId: '01', stageName: 'SCH', note: '初始基线快照 #' + baselineCommit.seq, snapshotSeq: baselineCommit.seq,
+                  })
+                  if (disposed) return
+                  var seeded = await rpc('opfs.load', { designId: DESIGN_ID, sessionId: bootSession })
+                  if (disposed) return
+                  var seededPatch = persistenceFromLoad(seeded, bootSession)
+                  updatePersistence(Object.assign({}, seededPatch, {
+                    persisted: statusInfo.persisted !== undefined ? statusInfo.persisted : null,
+                    message: '已创建初始工作副本与快照 #' + baselineCommit.seq + ' · ' + seeded.namespace,
+                    error: null,
+                  }))
+                  hydrationRef.current = { ready: true, sessionId: bootSession }
+                  lastSavedKeyRef.current = JSON.stringify(baselinePayload)
+                } catch (seedError) {
+                  if (disposed) return
+                  updatePersistence({
+                    phase: 'error', available: false, hydrated: false,
+                    error: errorText(seedError),
+                    message: '初始化 OPFS 失败：' + errorText(seedError),
+                  })
+                }
+              } else {
+                updatePersistence({
+                  phase: 'unsupported', available: false, hydrated: false,
+                  error: statusInfo && statusInfo.error ? String(statusInfo.error) : null,
+                  message: statusInfo && statusInfo.error ? String(statusInfo.error) : 'OPFS 不可用',
+                })
+              }
+            }
 
             var rejectedEnvelope = await rpc('engine.command', {
               request: { id: 'boot-unknown-command', cmd: 'no.such.command' },
@@ -518,6 +887,24 @@ window.__ModuleLoader__.load({
         }
       }, [revision])
 
+      // Issue #18: a DSH session switch selects another OPFS namespace and rearms
+      // the boot effect through `revision` (the Worker is recreated and re-hydrates).
+      React.useEffect(function () {
+        if (previousSessionRef.current === sessionId) return undefined
+        previousSessionRef.current = sessionId
+        hydrationRef.current = { ready: false, sessionId: null }
+        lastSavedKeyRef.current = ''
+        updatePersistence(emptyPersistence(sessionId))
+        setTitleInput(BASELINE_DOCUMENT.title)
+        setRevisionInput(BASELINE_DOCUMENT.revision)
+        setDocumentMessage('')
+        setStageNote('')
+        setSegments(INITIAL_SEGMENTS)
+        setEngineDocument(null)
+        setRevision(function (value) { return value + 1 })
+        return undefined
+      }, [sessionId])
+
       React.useEffect(function () {
         if (boot.phase !== 'ready') return undefined
         var worker = workerRef.current
@@ -541,6 +928,40 @@ window.__ModuleLoader__.load({
           pending.delete(id)
         }
       }, [segments, boot.phase])
+
+      // Issue #18: debounce-save the working copy whenever the restored document or
+      // the dragged geometry changes. Snapshots stay explicit (atomic, never overwritten).
+      React.useEffect(function () {
+        if (boot.phase !== 'ready') return undefined
+        if (!engineDocument) return undefined
+        if (!persistenceRef.current.available || !persistenceRef.current.hydrated) return undefined
+        if (!hydrationRef.current.ready || hydrationRef.current.sessionId !== sessionId) return undefined
+        if (!rpcRef.current) return undefined
+        var payload = {
+          document: documentPayloadFrom(engineDocument),
+          segments: normalizedSegments(segments) || INITIAL_SEGMENTS,
+        }
+        var key = JSON.stringify(payload)
+        if (key === lastSavedKeyRef.current) return undefined
+        var timer = setTimeout(function () {
+          // An explicit action (applyDocument / saveWorkingCopy) may have persisted this
+          // exact payload while the timer was armed; never write a duplicate revision.
+          if (key === lastSavedKeyRef.current) return
+          Promise.resolve()
+            .then(function () { return rpcRef.current('opfs.saveWorkingCopy', { designId: DESIGN_ID, sessionId: sessionId, payload: payload }) })
+            .then(function (saved) {
+              lastSavedKeyRef.current = key
+              updatePersistence({
+                workingCopy: { revision: saved.revision, checksum: saved.checksum, createdAt: saved.createdAt },
+                message: '工作副本已自动保存到 OPFS · working copy #' + saved.revision,
+              })
+            })
+            .catch(function (error) {
+              updatePersistence({ error: errorText(error), message: '自动保存工作副本失败：' + errorText(error) })
+            })
+        }, 450)
+        return function () { clearTimeout(timer) }
+      }, [segments, engineDocument, boot.phase, sessionId])
 
       React.useEffect(function () {
         var tests = selftest && Array.isArray(selftest.tests) ? selftest.tests : []
@@ -567,6 +988,32 @@ window.__ModuleLoader__.load({
           engine: engineInfo,
           document: engineDocument,
           errorEnvelope: errorEnvelope,
+          titleInput: titleInput,
+          revisionInput: revisionInput,
+          stageNote: stageNote,
+          documentMessage: documentMessage,
+          // Issue #18: observable mirror of the OPFS persistence state + actions.
+          persistence: {
+            schema: OPFS_SCHEMA,
+            schemaVersion: OPFS_VERSION,
+            phase: persistence.phase,
+            available: persistence.available,
+            hydrated: persistence.hydrated,
+            designId: DESIGN_ID,
+            sessionId: persistence.sessionId || sessionId,
+            namespace: persistence.namespace,
+            recoveredFrom: persistence.recoveredFrom,
+            corrupted: persistence.corrupted,
+            snapshots: persistence.snapshots,
+            timeline: persistence.timeline,
+            currentSnapshot: persistence.current,
+            workingCopy: persistence.workingCopy,
+            lastError: persistence.error,
+            message: persistence.message,
+            exportResult: persistence.exportResult,
+            downloadResult: persistence.downloadResult,
+            actions: actionsRef.current,
+          },
           galState: function () { return callGal('state') },
           galReadback: function () { return callGal('readback') },
           galCommand: function (request) { return rpc('engine.command', { request: request }) },
@@ -580,7 +1027,7 @@ window.__ModuleLoader__.load({
             return { x: rect.left + sx * rect.width / state.width, y: rect.top + sy * rect.height / state.height }
           },
         }
-      }, [boot, declaration, ping, selftest, parser, geomResult, segments, engineInfo, engineDocument, errorEnvelope, revision])
+      }, [boot, declaration, ping, selftest, parser, geomResult, segments, engineInfo, engineDocument, errorEnvelope, persistence, titleInput, revisionInput, stageNote, documentMessage, revision])
 
       React.useEffect(function () {
         return function () { delete window.__autoeda }
@@ -625,7 +1072,7 @@ window.__ModuleLoader__.load({
           var request = command.request || {}
           var envelope = null
           try {
-            envelope = await rpcCall(request)
+            envelope = await rpcCall('engine.command', { request: request })
           } catch (error) {
             envelope = {
               id: request.id === undefined ? null : request.id,
@@ -636,11 +1083,12 @@ window.__ModuleLoader__.load({
           }
           // document.* answers carry the new snapshot: publish it to the React UI at once.
           if (envelope && envelope.ok === true && envelope.result && envelope.result.object === 'KICAD_TITLE_BLOCK') {
+            engineDocumentRef.current = envelope.result
             setEngineDocument(envelope.result)
           }
           var status = null
           try {
-            var statusEnvelope = await rpcCall({ id: 'bridge-status-' + command.requestId, cmd: 'engine.status' })
+            var statusEnvelope = await rpcCall('engine.command', { request: { id: 'bridge-status-' + command.requestId, cmd: 'engine.status' } })
             if (statusEnvelope && statusEnvelope.ok === true) status = statusEnvelope.result
           } catch (ignored) {}
           try {
@@ -806,9 +1254,237 @@ window.__ModuleLoader__.load({
         transferredRef.current = false
         galInitRef.current = false
         sizeRef.current = { width: 0, height: 0, dpr: 1 }
+        hydrationRef.current = { ready: false, sessionId: null }
+        lastSavedKeyRef.current = ''
+        updatePersistence(emptyPersistence(sessionIdRef.current))
+        setTitleInput(BASELINE_DOCUMENT.title)
+        setRevisionInput(BASELINE_DOCUMENT.revision)
+        setDocumentMessage('')
+        setStageNote('')
         setBoot({ phase: 'starting', status: '正在重新启动 WASM Worker…', error: null })
         setRevision(function (value) { return value + 1 })
       }
+
+      // ---------------------------------------------------------------------
+      // Issue #18: OPFS persistence actions (also exposed on window.__autoeda.
+      // persistence.actions for the headless-Chrome smoke).
+      // ---------------------------------------------------------------------
+
+      var buildPayload = function (engineDoc) {
+        return {
+          document: documentPayloadFrom(engineDoc || engineDocumentRef.current),
+          segments: normalizedSegments(segmentsRef.current) || INITIAL_SEGMENTS,
+        }
+      }
+
+      var buildBundle = async function () {
+        var state = persistenceRef.current
+        var body = {
+          schema: EXPORT_SCHEMA,
+          schemaVersion: EXPORT_SCHEMA_VERSION,
+          designId: DESIGN_ID,
+          sessionId: sessionIdRef.current,
+          exportedAt: new Date().toISOString(),
+          document: documentPayloadFrom(engineDocumentRef.current),
+          segments: normalizedSegments(segmentsRef.current) || INITIAL_SEGMENTS,
+          currentSnapshot: state.current ? {
+            seq: state.current.seq, file: state.current.file, checksum: state.current.checksum,
+            createdAt: state.current.createdAt, label: state.current.label || '',
+            stageId: state.current.stageId || '', stageName: state.current.stageName || '',
+          } : null,
+          timeline: (state.timeline || []).map(function (entry) {
+            return {
+              seq: entry.seq, stageId: entry.stageId, stageName: entry.stageName, note: entry.note,
+              snapshotSeq: entry.snapshotSeq === undefined ? null : entry.snapshotSeq,
+              at: entry.at, checksum: entry.checksum,
+            }
+          }),
+        }
+        body.checksum = await sha256Hex(canonicalJson(body))
+        return body
+      }
+
+      var applyDocument = async function () {
+        var rpc = rpcRef.current
+        if (!rpc) return { ok: false, error: 'Worker 尚未连接' }
+        try {
+          setDocumentMessage('正在应用文档字段…')
+          var nextDocument = Object.assign({}, documentPayloadFrom(engineDocumentRef.current), {
+            title: titleInputRef.current,
+            revision: revisionInputRef.current,
+          })
+          var setEnvelope = await rpc('engine.command', {
+            request: documentSetRequest('user-document-set', nextDocument),
+          })
+          if (!setEnvelope || setEnvelope.ok !== true) throw new Error((setEnvelope && setEnvelope.error && setEnvelope.error.message) || 'document.set failed')
+          var getEnvelope = await rpc('engine.command', { request: { id: 'user-document-get', cmd: 'document.get' } })
+          if (!getEnvelope || getEnvelope.ok !== true) throw new Error('document.get failed')
+          var applied = getEnvelope.result
+          engineDocumentRef.current = applied
+          setEngineDocument(applied)
+          titleInputRef.current = applied.title || ''
+          setTitleInput(applied.title || '')
+          revisionInputRef.current = applied.revision || ''
+          setRevisionInput(applied.revision || '')
+          var payload = buildPayload(applied)
+          var saved = await rpc('opfs.saveWorkingCopy', { designId: DESIGN_ID, sessionId: sessionIdRef.current, payload: payload })
+          lastSavedKeyRef.current = JSON.stringify(payload)
+          updatePersistence({
+            workingCopy: { revision: saved.revision, checksum: saved.checksum, createdAt: saved.createdAt },
+            message: '文档已应用并写入 OPFS 工作副本 #' + saved.revision,
+            error: null,
+          })
+          setDocumentMessage('文档已应用并在 OPFS 中保存 · ' + (applied.title || '(untitled)') + ' / rev ' + (applied.revision || '—'))
+          return { ok: true, document: applied, workingCopy: { revision: saved.revision, checksum: saved.checksum, createdAt: saved.createdAt } }
+        } catch (error) {
+          setDocumentMessage('应用失败：' + errorText(error))
+          updatePersistence({ error: errorText(error) })
+          return { ok: false, error: errorText(error) }
+        }
+      }
+
+      var saveWorkingCopy = async function () {
+        var rpc = rpcRef.current
+        if (!rpc) return { ok: false, error: 'Worker 尚未连接' }
+        try {
+          var payload = buildPayload()
+          var saved = await rpc('opfs.saveWorkingCopy', { designId: DESIGN_ID, sessionId: sessionIdRef.current, payload: payload })
+          lastSavedKeyRef.current = JSON.stringify(payload)
+          updatePersistence({
+            workingCopy: { revision: saved.revision, checksum: saved.checksum, createdAt: saved.createdAt },
+            message: '工作副本已原子写入 OPFS · working copy #' + saved.revision + ' · ' + saved.bytes + ' bytes',
+            error: null,
+          })
+          return { ok: true, revision: saved.revision, checksum: saved.checksum, createdAt: saved.createdAt, bytes: saved.bytes, namespace: saved.namespace }
+        } catch (error) {
+          updatePersistence({ error: errorText(error), message: '保存工作副本失败：' + errorText(error) })
+          return { ok: false, error: errorText(error) }
+        }
+      }
+
+      var commitSnapshot = async function (label) {
+        var rpc = rpcRef.current
+        if (!rpc) return { ok: false, error: 'Worker 尚未连接' }
+        try {
+          var doc = documentPayloadFrom(engineDocumentRef.current)
+          var text = typeof label === 'string' && label.trim().length > 0
+            ? label.trim()
+            : ('手动快照 · ' + (doc.title || '(untitled)') + ' / ' + (doc.revision || '—'))
+          var committed = await rpc('opfs.commitSnapshot', {
+            designId: DESIGN_ID, sessionId: sessionIdRef.current,
+            payload: buildPayload(), label: text, stageId: '01', stageName: 'SCH',
+          })
+          var loaded = await rpc('opfs.load', { designId: DESIGN_ID, sessionId: sessionIdRef.current })
+          var patch = persistenceFromLoad(loaded, sessionIdRef.current)
+          updatePersistence(Object.assign({}, patch, {
+            message: '快照 #' + committed.seq + ' 已写入 ' + committed.file + ' 并校验 · ' + committed.bytes + ' bytes',
+            error: null,
+          }))
+          return { ok: true, seq: committed.seq, file: committed.file, checksum: committed.checksum, createdAt: committed.createdAt, label: committed.label, bytes: committed.bytes }
+        } catch (error) {
+          updatePersistence({ error: errorText(error), message: '快照提交失败：' + errorText(error) })
+          return { ok: false, error: errorText(error) }
+        }
+      }
+
+      var recordStage = async function (noteOverride) {
+        var rpc = rpcRef.current
+        if (!rpc) return { ok: false, error: 'Worker 尚未连接' }
+        try {
+          var note = typeof noteOverride === 'string' ? noteOverride.trim() : String(stageNoteRef.current || '').trim()
+          if (!note) note = '阶段日志记录'
+          var state = persistenceRef.current
+          var snapshotSeq = state.current && state.current.seq ? state.current.seq : null
+          var result = await rpc('opfs.appendStage', {
+            designId: DESIGN_ID, sessionId: sessionIdRef.current,
+            stageId: '01', stageName: 'SCH', note: note, snapshotSeq: snapshotSeq,
+          })
+          updatePersistence({
+            timeline: result.timeline || [],
+            message: '阶段日志 #' + result.seq + ' 已追加 · ' + note,
+            error: null,
+          })
+          if (typeof noteOverride !== 'string') setStageNote('')
+          return { ok: true, seq: result.seq, entry: result.entry, timeline: result.timeline }
+        } catch (error) {
+          updatePersistence({ error: errorText(error), message: '阶段日志追加失败：' + errorText(error) })
+          return { ok: false, error: errorText(error) }
+        }
+      }
+
+      // Explicit export #1: browser-side Blob + anchor download (no host involved).
+      var downloadBundle = async function () {
+        try {
+          var bundle = await buildBundle()
+          var text = JSON.stringify(bundle, null, 2) + '\n'
+          var bytes = new TextEncoder().encode(text)
+          var digest = await sha256Hex(text)
+          var stamp = new Date().toISOString().replace(/[:.]/g, '-')
+          var filename = 'autoeda-' + DESIGN_ID + '-' + fileSegment(sessionIdRef.current) + '-' + stamp + '.json'
+          var blob = new Blob([bytes], { type: 'application/json' })
+          var url = URL.createObjectURL(blob)
+          var anchor = document.createElement('a')
+          anchor.href = url
+          anchor.download = filename
+          anchor.style.display = 'none'
+          document.body.appendChild(anchor)
+          anchor.click()
+          document.body.removeChild(anchor)
+          setTimeout(function () { URL.revokeObjectURL(url) }, 4000)
+          var result = { ok: true, filename: filename, bytes: bytes.length, sha256: digest, bundleChecksum: bundle.checksum }
+          updatePersistence({ downloadResult: result, message: '已下载导出包 · ' + filename + ' · ' + bytes.length + ' bytes', error: null })
+          return result
+        } catch (error) {
+          var failed = { ok: false, error: errorText(error) }
+          updatePersistence({ downloadResult: failed, message: '下载导出包失败：' + errorText(error) })
+          return failed
+        }
+      }
+
+      // Explicit export #2: POST the same bundle to the DSH host route, which
+      // writes one verified file inside the session working directory.
+      var exportBundle = async function () {
+        try {
+          var bundle = await buildBundle()
+          var response = await fetch(EXPORT_ENDPOINT, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId: sessionIdRef.current, designId: DESIGN_ID, bundle: bundle }),
+          })
+          var data = null
+          try { data = await response.json() } catch (ignored) {}
+          if (response.ok && data && data.ok === true) {
+            var success = {
+              ok: true, status: response.status, fileName: data.fileName, relativePath: data.relativePath,
+              bytes: data.bytes, sha256: data.sha256, bundleChecksum: data.bundleChecksum, createdAt: data.createdAt,
+            }
+            updatePersistence({ exportResult: success, message: '已导出到 DSH 会话工作目录 · ' + data.relativePath, error: null })
+            return success
+          }
+          var failure = {
+            ok: false, status: response.status,
+            code: data && data.error && data.error.code ? data.error.code : 'export/failed',
+            error: data && data.error && data.error.message ? data.error.message : ('HTTP ' + response.status),
+          }
+          updatePersistence({ exportResult: failure, message: '会话导出失败：' + failure.error })
+          return failure
+        } catch (error) {
+          var broken = { ok: false, status: 0, code: 'export/network', error: errorText(error) }
+          updatePersistence({ exportResult: broken, message: '会话导出失败：' + errorText(error) })
+          return broken
+        }
+      }
+
+      var persistenceActions = {
+        applyDocument: applyDocument,
+        saveWorkingCopy: saveWorkingCopy,
+        commitSnapshot: commitSnapshot,
+        recordStage: recordStage,
+        downloadBundle: downloadBundle,
+        exportBundle: exportBundle,
+        buildBundle: buildBundle,
+      }
+      actionsRef.current = persistenceActions
 
       // Human edit: document.set through the same Worker the Remote bridge drives.
       var applyHumanEdit = function () {
@@ -819,15 +1495,21 @@ window.__ModuleLoader__.load({
         }
         setEditBusy(true)
         setEditError('')
-        rpcCall({
-          id: 'human-edit-' + Date.now(),
-          cmd: 'document.set',
-          title: editTitle,
-          revision: editRevision,
-          company: editCompany,
+        rpcCall('engine.command', {
+          request: {
+            id: 'human-edit-' + Date.now(),
+            cmd: 'document.set',
+            title: editTitle,
+            revision: editRevision,
+            company: editCompany,
+          },
         }).then(function (envelope) {
           if (envelope && envelope.ok === true && envelope.result) {
-            setEngineDocument(envelope.result)
+            var applied = envelope.result
+            engineDocumentRef.current = applied
+            setEngineDocument(applied)
+            if (typeof applied.title === 'string') { titleInputRef.current = applied.title; setTitleInput(applied.title) }
+            if (typeof applied.revision === 'string') { revisionInputRef.current = applied.revision; setRevisionInput(applied.revision) }
             setEditError('')
           } else {
             setEditError((envelope && envelope.error && envelope.error.message) || 'document.set 失败')
@@ -896,6 +1578,107 @@ window.__ModuleLoader__.load({
           ),
 
           h(StageRail),
+
+          // Issue #18: OPFS persistence panel (working copy / snapshots / stage timeline / exports).
+          h('article', { id: 'autoeda-persistence', className: 'ax-card ax-persistence', 'data-testid': 'autoeda-persistence' },
+            h('div', { className: 'ax-card-head' },
+              h('div', null,
+                h('h2', { className: 'ax-card-title' }, 'OPFS 持久化 · 工作副本 / 阶段快照 / 阶段日志'),
+                h('div', { className: 'ax-card-kicker' }, 'navigator.storage.getDirectory() · autoeda.opfs/v1 · 同源 OPFS · 临时文件 + 校验 + 原子 rename'),
+              ),
+              h('div', { className: 'ax-chips' },
+                h('span', { id: 'autoeda-opfs-namespace', className: 'ax-chip', 'data-testid': 'autoeda-opfs-namespace' },
+                  persistence.namespace || ('autoeda-opfs/v1/designs/' + DESIGN_ID + '/sessions/' + (persistence.sessionId || sessionId))),
+                h('span', {
+                  id: 'autoeda-opfs-status', 'data-testid': 'autoeda-opfs-status',
+                  className: 'ax-persist-status ' + (persistence.available && persistence.hydrated ? 'ready' : (persistence.phase === 'error' || persistence.phase === 'unsupported') ? 'error' : ''),
+                }, persistence.available && persistence.hydrated
+                  ? 'OPFS 可用 · ' + (persistence.recoveredFrom || 'fresh')
+                  : persistence.phase === 'idle' ? 'OPFS 等待中' : 'OPFS 不可用'),
+              ),
+            ),
+            h('div', { className: 'ax-persistence-body' },
+              h('div', { className: 'ax-persistence-grid' },
+                h('div', { className: 'ax-persistence-panel' },
+                  h('span', { className: 'ax-persistence-label' }, '当前快照 · current.json'),
+                  h('strong', { className: 'ax-persistence-value', id: 'autoeda-current-snapshot', 'data-testid': 'autoeda-current-snapshot' },
+                    persistence.current
+                      ? '#' + persistence.current.seq + ' · ' + persistence.current.file + (persistence.current.label ? ' · ' + persistence.current.label : '')
+                      : '尚无快照'),
+                  h('div', { className: 'ax-persistence-sub', id: 'autoeda-snapshot-count', 'data-testid': 'autoeda-snapshot-count' },
+                    (persistence.snapshots ? persistence.snapshots.length : 0) + ' snapshots · ' + (persistence.current ? shortTime(persistence.current.createdAt) + ' · sha256 ' + String(persistence.current.checksum || '').slice(0, 16) : '等待首次提交')),
+                ),
+                h('div', { className: 'ax-persistence-panel' },
+                  h('span', { className: 'ax-persistence-label' }, '工作副本 · working-copy.json'),
+                  h('strong', { className: 'ax-persistence-value', id: 'autoeda-working-copy', 'data-testid': 'autoeda-working-copy' },
+                    persistence.workingCopy ? 'revision #' + persistence.workingCopy.revision : '尚无工作副本'),
+                  h('div', { className: 'ax-persistence-sub', id: 'autoeda-working-copy-meta' },
+                    persistence.workingCopy
+                      ? shortTime(persistence.workingCopy.createdAt) + ' · sha256 ' + String(persistence.workingCopy.checksum || '').slice(0, 16)
+                      : '尚未写入 OPFS'),
+                ),
+                h('div', { className: 'ax-persistence-panel' },
+                  h('span', { className: 'ax-persistence-label' }, '阶段时间线 · stages/entry-*.json'),
+                  persistence.timeline && persistence.timeline.length
+                    ? h('ul', { className: 'ax-timeline', id: 'autoeda-stage-timeline', 'data-testid': 'autoeda-stage-timeline' },
+                        persistence.timeline.map(function (entry) {
+                          return h('li', { key: 'stage-entry-' + entry.seq, className: 'ax-timeline-item', 'data-testid': 'autoeda-timeline-entry' },
+                            h('span', { className: 'ax-timeline-seq' }, '#' + entry.seq),
+                            h('span', null, (entry.stageId ? entry.stageId + ' · ' : '') + (entry.stageName || '')),
+                            h('span', { className: 'ax-timeline-note' }, entry.note || ''),
+                            h('span', { className: 'ax-timeline-seq' }, entry.snapshotSeq ? '快照 #' + entry.snapshotSeq : '无快照'),
+                            h('span', { className: 'ax-timeline-note' }, shortTime(entry.at)),
+                          )
+                        }),
+                      )
+                    : h('div', { className: 'ax-persistence-sub', id: 'autoeda-stage-timeline', 'data-testid': 'autoeda-stage-timeline' }, '时间线为空'),
+                ),
+              ),
+              persistence.corrupted && persistence.corrupted.length > 0 && h('div', { id: 'autoeda-persistence-corrupted', 'data-testid': 'autoeda-persistence-corrupted', className: 'ax-persist-corrupted' },
+                '检测到损坏或缺失的记录，已回退到上一份完整数据：' + persistence.corrupted.join(' · ')),
+              h('div', { className: 'ax-persistence-controls' },
+                h('div', { className: 'ax-field-row' },
+                  h('label', { className: 'ax-field' },
+                    h('span', { className: 'ax-field-label' }, '文档标题'),
+                    h('input', { id: 'autoeda-doc-title', className: 'ax-input', type: 'text', value: titleInput, disabled: !isReady, placeholder: '8051 最小系统', onChange: function (event) { setTitleInput(event.target.value) } }),
+                  ),
+                  h('label', { className: 'ax-field' },
+                    h('span', { className: 'ax-field-label' }, '版本 / revision'),
+                    h('input', { id: 'autoeda-doc-revision', className: 'ax-input', type: 'text', value: revisionInput, disabled: !isReady, placeholder: 'A', onChange: function (event) { setRevisionInput(event.target.value) } }),
+                  ),
+                  h('button', { type: 'button', id: 'autoeda-apply-document', className: 'ax-btn accent', disabled: !isReady, onClick: function () { applyDocument() } }, '应用文档并写工作副本'),
+                  h('button', { type: 'button', id: 'autoeda-save-working-copy', className: 'ax-btn', disabled: !isReady || !persistence.available, onClick: function () { saveWorkingCopy() } }, '保存工作副本'),
+                ),
+                h('div', { className: 'ax-field-row' },
+                  h('button', { type: 'button', id: 'autoeda-commit-snapshot', className: 'ax-btn accent', disabled: !isReady || !persistence.available, onClick: function () { commitSnapshot() } }, '提交阶段快照'),
+                  h('label', { className: 'ax-field' },
+                    h('span', { className: 'ax-field-label' }, '阶段日志备注'),
+                    h('input', { id: 'autoeda-stage-note', className: 'ax-input', type: 'text', value: stageNote, disabled: !isReady, placeholder: '例如：SCH 原理图解析完成', onChange: function (event) { setStageNote(event.target.value) } }),
+                  ),
+                  h('button', { type: 'button', id: 'autoeda-record-stage', className: 'ax-btn', disabled: !isReady || !persistence.available, onClick: function () { recordStage() } }, '记录阶段日志'),
+                ),
+                h('div', { className: 'ax-field-row' },
+                  h('button', { type: 'button', id: 'autoeda-download-bundle', className: 'ax-btn good', disabled: !isReady, onClick: function () { downloadBundle() } }, '下载导出包（Blob）'),
+                  h('button', { type: 'button', id: 'autoeda-export-session', className: 'ax-btn good', disabled: !isReady, onClick: function () { exportBundle() } }, '导出到 DSH 会话目录'),
+                ),
+                h('div', { className: 'ax-persist-message' + (persistence.error || (persistence.exportResult && persistence.exportResult.ok === false) ? ' error' : (persistence.available && persistence.hydrated ? ' ok' : '')), id: 'autoeda-persistence-message', 'data-testid': 'autoeda-persistence-message' },
+                  persistence.message || '等待 OPFS…'),
+                h('div', { className: 'ax-persist-message', id: 'autoeda-document-message', 'data-testid': 'autoeda-document-message' }, documentMessage || '—'),
+                h('div', { className: 'ax-persist-message', id: 'autoeda-export-result', 'data-testid': 'autoeda-export-result' },
+                  persistence.exportResult
+                    ? (persistence.exportResult.ok
+                        ? '已写入 DSH 会话工作目录 · ' + persistence.exportResult.relativePath + ' · ' + persistence.exportResult.bytes + ' bytes · sha256 ' + String(persistence.exportResult.sha256 || '').slice(0, 16)
+                        : '导出失败 · ' + (persistence.exportResult.error || persistence.exportResult.code || 'unknown'))
+                    : '尚未导出到 DSH 会话目录'),
+                h('div', { className: 'ax-persist-message', id: 'autoeda-download-result', 'data-testid': 'autoeda-download-result' },
+                  persistence.downloadResult
+                    ? (persistence.downloadResult.ok
+                        ? '已下载 · ' + persistence.downloadResult.filename + ' · ' + persistence.downloadResult.bytes + ' bytes · sha256 ' + String(persistence.downloadResult.sha256 || '').slice(0, 16)
+                        : '下载失败 · ' + (persistence.downloadResult.error || 'unknown'))
+                    : '尚未下载导出包'),
+              ),
+            ),
+          ),
 
           h('div', { className: 'ax-grid' },
             h('article', { className: 'ax-card' },

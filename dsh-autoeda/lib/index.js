@@ -24,6 +24,7 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createSessionExportHandler, EXPORT_ROUTE } from './session-export.js'
 
 /** Stable Loader identity (must match the row name in cordis.patch.yml). */
 export const name = 'autoeda-kicad'
@@ -1128,6 +1129,18 @@ export const apply = (ctx) => {
           }
         },
         'autoeda: wasm assets route',
+      )
+      // Issue #18: explicit export into the local DSH session working directory.
+      // An exact route wins over the prefix route above, so only POSTs to this
+      // one path reach the filesystem-writing handler (no process is spawned).
+      webCtx.effect(
+        () => webCtx.webServer.register({
+          kind: 'exact',
+          path: EXPORT_ROUTE,
+          auth: 'anonymous',
+          handler: createSessionExportHandler(webCtx),
+        }),
+        'autoeda: session export route',
       )
     })
   }
