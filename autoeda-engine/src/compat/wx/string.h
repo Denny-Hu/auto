@@ -13,11 +13,24 @@
 #include <string>
 #include <vector>
 
+// Minimal substitute for wxScopedCharBuffer: owns a copy and converts to const char* like wx.
+class wxScopedCharBufferLite
+{
+public:
+    explicit wxScopedCharBufferLite( const std::string& aText ) : m_str( aText ) {}
+    const char* data() const { return m_str.c_str(); }
+    const char* c_str() const { return m_str.c_str(); }
+    operator const char*() const { return m_str.c_str(); }
+private:
+    std::string m_str;
+};
+
 class wxString
 {
 public:
     wxString() = default;
     wxString( const char* aText ) : m_str( aText ? aText : "" ) {}
+    wxString( const unsigned char* aText ) : m_str( aText ? reinterpret_cast<const char*>( aText ) : "" ) {}
     wxString( const std::string& aText ) : m_str( aText ) {}
     wxString( const std::string& aText, size_t aLen ) : m_str( aText, 0, aLen ) {}
     wxString( char aChar ) : m_str( 1, aChar ) {}
@@ -30,6 +43,7 @@ public:
     template <typename T>
     static const T& formatArg( const T& aValue ) { return aValue; }
     static const char* formatArg( const wxString& aValue ) { return aValue.c_str(); }
+    static const char* formatArg( const std::string& aValue ) { return aValue.c_str(); }
 
     static wxString Format( const char* aFormat )
     {
@@ -47,6 +61,25 @@ public:
         return wxString( buffer );
     }
     static wxString FromUTF8( const std::string& aText ) { return wxString( aText ); }
+    // Locale-independent fixed-point rendering used by COLOR4D::ToCSSString.
+    static wxString FromCDouble( double aValue, int aPrecision = -1 )
+    {
+        char buffer[64];
+
+        if( aPrecision >= 0 )
+            std::snprintf( buffer, sizeof( buffer ), "%.*f", aPrecision, aValue );
+        else
+            std::snprintf( buffer, sizeof( buffer ), "%g", aValue );
+
+        return wxString( buffer );
+    }
+
+    template <typename... Args>
+    void Printf( const char* aFormat, const Args&... aArgs )
+    {
+        *this = Format( aFormat, aArgs... );
+    }
+
     static wxString From8BitData( const char* aText ) { return wxString( aText ); }
     static wxString From8BitData( const char* aText, size_t aLen )
     {
@@ -59,7 +92,10 @@ public:
     size_t length() const { return m_str.size(); }
 
     const char* c_str() const { return m_str.c_str(); }
-    const char* utf8_str() const { return m_str.c_str(); }
+    wxScopedCharBufferLite utf8_str() const { return wxScopedCharBufferLite( m_str ); }
+    wxScopedCharBufferLite mb_str() const { return wxScopedCharBufferLite( m_str ); }
+    const char* wx_str() const { return m_str.c_str(); }
+    const char* char_str() const { return m_str.c_str(); }
     const char* data() const { return m_str.data(); }
 
     std::string        ToStdString() const { return m_str; }
@@ -153,12 +189,51 @@ public:
 
     bool Contains( const wxString& aNeedle ) const { return m_str.find( aNeedle.m_str ) != std::string::npos; }
     bool Contains( char aChar ) const { return m_str.find( aChar ) != std::string::npos; }
+    bool StartsWith( char aPrefix ) const { return !m_str.empty() && m_str[0] == aPrefix; }
 
+    size_t Replace( const wxString& aFrom, const wxString& aTo )
+    {
+        if( aFrom.m_str.empty() )
+            return 0;
+
+        size_t count = 0;
+        size_t pos = 0;
+
+        while( ( pos = m_str.find( aFrom.m_str, pos ) ) != std::string::npos )
+        {
+            m_str.replace( pos, aFrom.m_str.size(), aTo.m_str );
+            pos += aTo.m_str.size();
+            ++count;
+        }
+
+        return count;
+    }
     // ---- case / trim ----
     wxString Upper() const;
     wxString Lower() const;
     wxString Trim( bool aFromRight = true ) const;
     wxString Trim() const { return Trim( true ).Trim( false ); }
+
+    // In-place trim overload used as a statement (wxWidgets returns a reference for non-const).
+    wxString& Trim( bool aFromRight = true )
+    {
+        if( aFromRight )
+        {
+            while( !m_str.empty() && std::isspace( static_cast<unsigned char>( m_str.back() ) ) )
+                m_str.pop_back();
+        }
+        else
+        {
+            size_t i = 0;
+
+            while( i < m_str.size() && std::isspace( static_cast<unsigned char>( m_str[i] ) ) )
+                ++i;
+
+            m_str.erase( 0, i );
+        }
+
+        return *this;
+    }
 
     // ---- numeric conversion (C locale) ----
     bool ToCDouble( double* aVal ) const;

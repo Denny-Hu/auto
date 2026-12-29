@@ -14,9 +14,6 @@ window.__ModuleLoader__.load({
     var WORKER_URL = '/autoeda-wasm/worker.js'
     var SAMPLE_URL = '/autoeda-wasm/sample.kicad_sch'
     var VERSIONS_URL = '/autoeda-wasm/versions.json'
-    var WORLD_W = 180
-    var WORLD_H = 140
-    var PAD = 34
 
     var INITIAL_SEGMENTS = [
       { name: 'A', color: '#58d8ff', x1: 20, y1: 30, x2: 150, y2: 115 },
@@ -180,21 +177,6 @@ window.__ModuleLoader__.load({
       return result.hit ? '(' + result.hit[0] + ', ' + result.hit[1] + ')' : '不相交'
     }
 
-    function clamp(value, min, max) {
-      return Math.max(min, Math.min(max, value))
-    }
-
-    function roundRectPath(ctx, x, y, w, h, r) {
-      var radius = Math.min(r, w / 2, h / 2)
-      ctx.beginPath()
-      ctx.moveTo(x + radius, y)
-      ctx.arcTo(x + w, y, x + w, y + h, radius)
-      ctx.arcTo(x + w, y + h, x, y + h, radius)
-      ctx.arcTo(x, y + h, x, y, radius)
-      ctx.arcTo(x, y, x + w, y, radius)
-      ctx.closePath()
-    }
-
     function AutoedaIcon(props) {
       var size = props && props.size ? props.size : 20
       return h('svg', {
@@ -272,23 +254,54 @@ window.__ModuleLoader__.load({
       var dragState = React.useState(null)
       var drag = dragState[0]
       var setDrag = dragState[1]
-      var hoverState = React.useState(null)
-      var hover = hoverState[0]
-      var setHover = hoverState[1]
-      var sizeState = React.useState({ w: 0, h: 0, dpr: 1 })
-      var canvasSize = sizeState[0]
-      var setCanvasSize = sizeState[1]
 
       var canvasRef = React.useRef(null)
       var workerRef = React.useRef(null)
       var pendingRef = React.useRef(new Map())
       var idRef = React.useRef(0)
+      var transferredRef = React.useRef(false)
+      var galInitRef = React.useRef(false)
+      var sizeRef = React.useRef({ width: 0, height: 0, dpr: 1 })
       var dragRef = React.useRef(null)
-      var hoverRef = React.useRef(null)
       var geometrySeqRef = React.useRef(0)
+
+      // Component-scope RPC helper: pointer / wheel / resize traffic is posted
+      // straight to the worker and never routed through React state.
+      var rpc = function (cmd, payload, transferList, noReply) {
+        var worker = workerRef.current
+        if (!worker) return Promise.reject(new Error('WASM Worker not ready'))
+        if (noReply) {
+          worker.postMessage(Object.assign({ id: 0, cmd: cmd, noReply: true }, payload || {}), transferList || [])
+          return Promise.resolve(null)
+        }
+        var id = ++idRef.current
+        return new Promise(function (resolve, reject) {
+          pendingRef.current.set(id, { resolve: resolve, reject: reject })
+          worker.postMessage(Object.assign({ id: id, cmd: cmd }, payload || {}), transferList || [])
+        })
+      }
+
+      // Convert a React pointer/wheel event's client coordinates into the
+      // engine canvas pixel space (device pixels, same box the GAL renders).
+      var canvasPoint = function (event) {
+        var canvas = canvasRef.current
+        var size = sizeRef.current
+        if (!canvas || !size.width || !size.height) return null
+        var rect = canvas.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return null
+        return {
+          x: (event.clientX - rect.left) * size.width / rect.width,
+          y: (event.clientY - rect.top) * size.height / rect.height,
+        }
+      }
+
       React.useEffect(function () {
         var disposed = false
         var worker
+        transferredRef.current = false
+        galInitRef.current = false
+        sizeRef.current = { width: 0, height: 0, dpr: 1 }
+        dragRef.current = null
         try {
           worker = new Worker(WORKER_URL)
         } catch (error) {
@@ -302,14 +315,6 @@ window.__ModuleLoader__.load({
         var rejectPending = function (message) {
           pending.forEach(function (entry) { entry.reject(new Error(message)) })
           pending.clear()
-        }
-
-        var rpc = function (cmd, payload) {
-          return new Promise(function (resolve, reject) {
-            var id = ++idRef.current
-            pending.set(id, { resolve: resolve, reject: reject })
-            worker.postMessage(Object.assign({ id: id, cmd: cmd }, payload || {}))
-          })
         }
 
         worker.onmessage = function (event) {
@@ -328,6 +333,25 @@ window.__ModuleLoader__.load({
         }
         worker.onmessageerror = function () {
           if (!disposed) setBoot({ phase: 'error', status: 'Worker 消息无法反序列化', error: 'messageerror' })
+        }
+
+        var waitForCanvasLayout = function () {
+          return new Promise(function (resolve) {
+            var deadline = Date.now() + 15000
+            var tick = function () {
+              if (disposed) { resolve(null); return }
+              var canvas = canvasRef.current
+              if (canvas) {
+                var rect = canvas.getBoundingClientRect()
+                var cssW = Math.round(canvas.clientWidth || rect.width)
+                var cssH = Math.round(canvas.clientHeight || rect.height)
+                if (cssW >= 2 && cssH >= 2) { resolve({ canvas: canvas, cssW: cssW, cssH: cssH }); return }
+              }
+              if (Date.now() > deadline) { resolve(null); return }
+              setTimeout(tick, 16)
+            }
+            tick()
+          })
         }
 
         var start = async function () {
@@ -403,7 +427,48 @@ window.__ModuleLoader__.load({
             })
             if (disposed) return
             setErrorEnvelope(rejectedEnvelope)
-            setBoot({ phase: 'ready', status: '运行中 · Worker / WASM / autoeda_engine / React slot 已连通', error: null })
+
+            // Hand the #autoeda-scene canvas to the worker as an OffscreenCanvas
+            // and initialize the real KIGFX::OPENGL_GAL backend on WebGL2.
+            setBoot({ phase: 'canvas', status: '把 #autoeda-scene 交给 Worker · 创建 KiCad GAL WebGL2 上下文…', error: null })
+            var layout = await waitForCanvasLayout()
+            if (disposed) return
+            if (!layout) throw new Error('#autoeda-scene canvas has no layout size')
+            var dpr = Math.min(window.devicePixelRatio || 1, 2)
+            var pw = Math.max(2, Math.round(layout.cssW * dpr))
+            var ph = Math.max(2, Math.round(layout.cssH * dpr))
+            var sceneCanvas = layout.canvas
+            if (typeof sceneCanvas.transferControlToOffscreen !== 'function') {
+              throw new Error('OffscreenCanvas.transferControlToOffscreen is required for the engine GL canvas')
+            }
+            sceneCanvas.width = pw
+            sceneCanvas.height = ph
+            sizeRef.current = { width: pw, height: ph, dpr: dpr }
+            var offscreen = sceneCanvas.transferControlToOffscreen()
+            transferredRef.current = true
+            var attached = await rpc('gal.attach', { canvas: offscreen, width: pw, height: ph }, [offscreen])
+            if (disposed) return
+            if (!attached || attached.attached !== true) throw new Error('gal.attach failed')
+
+            var galInit = await rpc('engine.command', {
+              request: {
+                id: 'boot-gal-init', cmd: 'gal.init', width: pw, height: ph, dpr: dpr,
+                background: '#07111b', lookAtX: 90, lookAtY: 70,
+                zoom: Math.min(pw / 190, ph / 150) * 0.92,
+                segments: INITIAL_SEGMENTS,
+                rects: [{ name: 'frame', x1: 12, y1: 10, x2: 168, y2: 132, width: 0.7, color: '#315170' }],
+                circles: [{ name: 'target', cx: 90, cy: 70, radius: 18, width: 0.8, color: '#2f6b7f' }],
+                labels: [{ text: 'A', x: 70, y: 80, size: 6, color: '#e9f4fd' }],
+                hit: [85, 72],
+              },
+            })
+            if (disposed) return
+            if (!galInit || galInit.ok !== true) {
+              var galReason = galInit && galInit.error && galInit.error.message ? galInit.error.message : 'unknown error'
+              throw new Error('gal.init failed: ' + galReason)
+            }
+            galInitRef.current = true
+            setBoot({ phase: 'ready', status: '运行中 · Worker / WASM / KIGFX::OPENGL_GAL / WebGL2 已连通', error: null })
           } catch (error) {
             if (!disposed) {
               setBoot({ phase: 'error', status: 'WASM 工作台启动失败', error: String((error && error.message) || error) })
@@ -414,6 +479,7 @@ window.__ModuleLoader__.load({
 
         return function () {
           disposed = true
+          rejectPending('WASM Worker 已停止')
           pending.clear()
           try { worker.terminate() } catch (ignored) {}
           if (workerRef.current === worker) workerRef.current = null
@@ -447,6 +513,15 @@ window.__ModuleLoader__.load({
       React.useEffect(function () {
         var tests = selftest && Array.isArray(selftest.tests) ? selftest.tests : []
         var passed = tests.filter(function (item) { return item.pass === true }).length
+        var callGal = function (name) {
+          return rpc('engine.command', { request: { id: 'gal-' + name, cmd: 'gal.' + name } }).then(function (envelope) {
+            if (!envelope || envelope.ok !== true) {
+              var reason = envelope && envelope.error && envelope.error.message ? envelope.error.message : 'unknown error'
+              throw new Error('gal.' + name + ' failed: ' + reason)
+            }
+            return envelope.result
+          })
+        }
         window.__autoeda = {
           ready: boot.phase === 'ready',
           status: boot.status,
@@ -460,8 +535,20 @@ window.__ModuleLoader__.load({
           engine: engineInfo,
           document: engineDocument,
           errorEnvelope: errorEnvelope,
+          galState: function () { return callGal('state') },
+          galReadback: function () { return callGal('readback') },
+          galCommand: function (request) { return rpc('engine.command', { request: request }) },
+          worldToClient: async function (wx, wy) {
+            var state = await callGal('state')
+            var canvas = canvasRef.current
+            if (!canvas) throw new Error('#autoeda-scene canvas is not mounted')
+            var rect = canvas.getBoundingClientRect()
+            var sx = state.width * 0.5 + state.worldScale * (wx - state.lookAt.x)
+            var sy = state.height * 0.5 + state.worldScale * (wy - state.lookAt.y)
+            return { x: rect.left + sx * rect.width / state.width, y: rect.top + sy * rect.height / state.height }
+          },
         }
-      }, [boot, declaration, ping, selftest, parser, geomResult, segments, engineInfo, engineDocument, errorEnvelope])
+      }, [boot, declaration, ping, selftest, parser, geomResult, segments, engineInfo, engineDocument, errorEnvelope, revision])
 
       React.useEffect(function () {
         return function () { delete window.__autoeda }
@@ -471,21 +558,21 @@ window.__ModuleLoader__.load({
         var canvas = canvasRef.current
         if (!canvas) return undefined
         var measure = function () {
+          if (!transferredRef.current || !galInitRef.current) return
           var rect = canvas.getBoundingClientRect()
-          var w = Math.max(1, Math.round(canvas.clientWidth || rect.width))
-          var height = Math.max(1, Math.round(canvas.clientHeight || rect.height))
+          var cssW = Math.round(canvas.clientWidth || rect.width)
+          var cssH = Math.round(canvas.clientHeight || rect.height)
+          if (cssW < 2 || cssH < 2) return
           var dpr = Math.min(window.devicePixelRatio || 1, 2)
-          var pw = Math.round(w * dpr)
-          var ph = Math.round(height * dpr)
-          if (canvas.width !== pw || canvas.height !== ph) {
-            canvas.width = pw
-            canvas.height = ph
-          }
-          setCanvasSize(function (previous) {
-            return previous.w === w && previous.h === height && previous.dpr === dpr ? previous : { w: w, h: height, dpr: dpr }
-          })
+          var pw = Math.max(2, Math.round(cssW * dpr))
+          var ph = Math.max(2, Math.round(cssH * dpr))
+          var current = sizeRef.current
+          if (current.width === pw && current.height === ph && current.dpr === dpr) return
+          sizeRef.current = { width: pw, height: ph, dpr: dpr }
+          rpc('engine.command', {
+            request: { id: 'gal-resize', cmd: 'gal.resize', width: pw, height: ph, dpr: dpr },
+          }, [], true)
         }
-        measure()
         var observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
         if (observer) observer.observe(canvas)
         window.addEventListener('resize', measure)
@@ -493,228 +580,91 @@ window.__ModuleLoader__.load({
           if (observer) observer.disconnect()
           window.removeEventListener('resize', measure)
         }
-      }, [])
+      }, [boot.phase, revision])
+
       React.useEffect(function () {
         var canvas = canvasRef.current
-        if (!canvas || canvasSize.w < 2 || canvasSize.h < 2) return
-        var ctx = canvas.getContext('2d')
-        if (!ctx) return
-        var w = canvasSize.w
-        var height = canvasSize.h
-        var dpr = canvasSize.dpr
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-        ctx.clearRect(0, 0, w, height)
-
-        var bg = ctx.createLinearGradient(0, 0, w, height)
-        bg.addColorStop(0, '#081522')
-        bg.addColorStop(0.55, '#07111b')
-        bg.addColorStop(1, '#08131d')
-        ctx.fillStyle = bg
-        ctx.fillRect(0, 0, w, height)
-
-        var plotW = Math.max(1, w - PAD * 2)
-        var plotH = Math.max(1, height - PAD * 2)
-        var toScreen = function (wx, wy) {
-          return { x: PAD + (wx / WORLD_W) * plotW, y: PAD + (wy / WORLD_H) * plotH }
+        if (!canvas) return undefined
+        var onWheel = function (event) {
+          var point = canvasPoint(event)
+          if (!point || !galInitRef.current) return
+          event.preventDefault()
+          rpc('engine.command', {
+            request: { id: 'gal-wheel', cmd: 'gal.wheel', x: point.x, y: point.y, deltaY: event.deltaY },
+          }, [], true)
         }
-
-        ctx.save()
-        roundRectPath(ctx, PAD - 12, PAD - 12, plotW + 24, plotH + 24, 12)
-        ctx.fillStyle = 'rgba(4, 12, 21, 0.68)'
-        ctx.fill()
-        ctx.strokeStyle = 'rgba(112, 163, 201, 0.17)'
-        ctx.lineWidth = 1
-        ctx.stroke()
-        ctx.clip()
-
-        for (var gx = 0; gx <= WORLD_W; gx += 10) {
-          var v = toScreen(gx, 0)
-          ctx.beginPath()
-          ctx.moveTo(v.x, PAD - 12)
-          ctx.lineTo(v.x, height - PAD + 12)
-          ctx.strokeStyle = gx % 30 === 0 ? 'rgba(107, 159, 198, 0.13)' : 'rgba(107, 159, 198, 0.055)'
-          ctx.lineWidth = 1
-          ctx.stroke()
-        }
-        for (var gy = 0; gy <= WORLD_H; gy += 10) {
-          var hline = toScreen(0, gy)
-          ctx.beginPath()
-          ctx.moveTo(PAD - 12, hline.y)
-          ctx.lineTo(w - PAD + 12, hline.y)
-          ctx.strokeStyle = gy % 30 === 0 ? 'rgba(107, 159, 198, 0.13)' : 'rgba(107, 159, 198, 0.055)'
-          ctx.lineWidth = 1
-          ctx.stroke()
-        }
-        ctx.restore()
-
-        segments.forEach(function (segment, index) {
-          var p1 = toScreen(segment.x1, segment.y1)
-          var p2 = toScreen(segment.x2, segment.y2)
-          var isDraggingSegment = drag && drag.segment === index
-          ctx.save()
-          ctx.lineCap = 'round'
-          ctx.lineWidth = isDraggingSegment ? 4.2 : 3.2
-          ctx.strokeStyle = segment.color
-          ctx.shadowColor = segment.color
-          ctx.shadowBlur = isDraggingSegment ? 19 : 9
-          ctx.globalAlpha = 0.96
-          ctx.beginPath()
-          ctx.moveTo(p1.x, p1.y)
-          ctx.lineTo(p2.x, p2.y)
-          ctx.stroke()
-          ctx.restore()
-
-          var midX = p1.x + (p2.x - p1.x) * 0.52
-          var midY = p1.y + (p2.y - p1.y) * 0.52
-          ctx.save()
-          ctx.font = '700 10px ' + getComputedStyle(canvas).fontFamily
-          ctx.textAlign = 'center'
-          ctx.textBaseline = 'middle'
-          roundRectPath(ctx, midX - 12, midY - 10, 24, 20, 7)
-          ctx.fillStyle = 'rgba(5, 14, 23, 0.92)'
-          ctx.fill()
-          ctx.strokeStyle = segment.color + '77'
-          ctx.lineWidth = 1
-          ctx.stroke()
-          ctx.fillStyle = segment.color
-          ctx.fillText(segment.name, midX, midY + 0.5)
-          ctx.restore()
-
-          ;[
-            { end: 1, x: segment.x1, y: segment.y1 },
-            { end: 2, x: segment.x2, y: segment.y2 },
-          ].forEach(function (point) {
-            var screen = toScreen(point.x, point.y)
-            var active = (drag && drag.segment === index && drag.end === point.end) ||
-              (hover && hover.segment === index && hover.end === point.end)
-            ctx.save()
-            ctx.beginPath()
-            ctx.arc(screen.x, screen.y, active ? 8 : 6.3, 0, Math.PI * 2)
-            ctx.fillStyle = '#07131f'
-            ctx.fill()
-            ctx.lineWidth = active ? 3 : 2.2
-            ctx.strokeStyle = segment.color
-            ctx.shadowColor = segment.color
-            ctx.shadowBlur = active ? 18 : 7
-            ctx.stroke()
-            if (active) {
-              ctx.beginPath()
-              ctx.arc(screen.x, screen.y, 2.6, 0, Math.PI * 2)
-              ctx.fillStyle = '#f2fbff'
-              ctx.fill()
-            }
-            ctx.restore()
-          })
-        })
-
-        if (geomResult && geomResult.hit) {
-          var hp = toScreen(geomResult.hit[0], geomResult.hit[1])
-          ctx.save()
-          ctx.beginPath()
-          ctx.arc(hp.x, hp.y, 12, 0, Math.PI * 2)
-          ctx.strokeStyle = 'rgba(82, 224, 164, 0.7)'
-          ctx.lineWidth = 1.4
-          ctx.setLineDash([3, 4])
-          ctx.stroke()
-          ctx.setLineDash([])
-          ctx.beginPath()
-          ctx.arc(hp.x, hp.y, 5.2, 0, Math.PI * 2)
-          ctx.fillStyle = '#52e0a4'
-          ctx.shadowColor = '#52e0a4'
-          ctx.shadowBlur = 16
-          ctx.fill()
-          ctx.beginPath()
-          ctx.arc(hp.x, hp.y, 1.8, 0, Math.PI * 2)
-          ctx.fillStyle = '#f3fff9'
-          ctx.fill()
-          ctx.restore()
-        }
-
-        ctx.save()
-        ctx.font = '600 9px ' + getComputedStyle(canvas).fontFamily
-        ctx.fillStyle = 'rgba(133, 165, 190, 0.66)'
-        ctx.textBaseline = 'bottom'
-        ctx.fillText('拖动任意端点 → Worker geometry.segIntersect', PAD, height - 11)
-        ctx.restore()
-      }, [segments, geomResult, drag, hover, canvasSize])
-      var worldFromClient = function (clientX, clientY) {
-        var canvas = canvasRef.current
-        var rect = canvas.getBoundingClientRect()
-        var w = canvas.clientWidth || rect.width
-        var height = canvas.clientHeight || rect.height
-        var x = ((clientX - rect.left - PAD) / Math.max(1, w - PAD * 2)) * WORLD_W
-        var y = ((clientY - rect.top - PAD) / Math.max(1, height - PAD * 2)) * WORLD_H
-        return { x: Math.round(clamp(x, 0, WORLD_W)), y: Math.round(clamp(y, 0, WORLD_H)) }
-      }
-
-      var handleAt = function (clientX, clientY) {
-        var canvas = canvasRef.current
-        var rect = canvas.getBoundingClientRect()
-        var w = canvas.clientWidth || rect.width
-        var height = canvas.clientHeight || rect.height
-        var best = null
-        var bestDistance = 20
-        segments.forEach(function (segment, segmentIndex) {
-          ;[{ end: 1, x: segment.x1, y: segment.y1 }, { end: 2, x: segment.x2, y: segment.y2 }].forEach(function (point) {
-            var sx = rect.left + PAD + (point.x / WORLD_W) * (w - PAD * 2)
-            var sy = rect.top + PAD + (point.y / WORLD_H) * (height - PAD * 2)
-            var distance = Math.hypot(clientX - sx, clientY - sy)
-            if (distance < bestDistance) {
-              bestDistance = distance
-              best = { segment: segmentIndex, end: point.end }
-            }
-          })
-        })
-        return best
-      }
+        canvas.addEventListener('wheel', onWheel, { passive: false })
+        return function () { canvas.removeEventListener('wheel', onWheel) }
+      }, [boot.phase, revision])
 
       var onPointerDown = function (event) {
-        var found = handleAt(event.clientX, event.clientY)
-        if (!found) return
+        if (!galInitRef.current) return
+        var point = canvasPoint(event)
+        if (!point) return
         event.preventDefault()
         try { event.currentTarget.setPointerCapture(event.pointerId) } catch (ignored) {}
-        dragRef.current = found
-        setDrag(found)
-        hoverRef.current = found
-        setHover(found)
-      }
-
-      var onPointerMove = function (event) {
-        var active = dragRef.current
-        if (!active) {
-          var found = handleAt(event.clientX, event.clientY)
-          var changed = (found && (!hoverRef.current || found.segment !== hoverRef.current.segment || found.end !== hoverRef.current.end)) ||
-            (!found && hoverRef.current)
-          if (changed) {
-            hoverRef.current = found
-            setHover(found)
+        dragRef.current = { pointerId: event.pointerId, button: event.button }
+        rpc('engine.command', {
+          request: { id: 'gal-down', cmd: 'gal.input', type: 'pointerdown', x: point.x, y: point.y, button: event.button },
+        }).then(function (envelope) {
+          if (envelope && envelope.ok === true && envelope.result && envelope.result.drag) {
+            setDrag({ segment: envelope.result.drag.segment, end: envelope.result.drag.end })
           }
-          return
-        }
-        event.preventDefault()
-        var point = worldFromClient(event.clientX, event.clientY)
-        setSegments(function (previous) {
-          return previous.map(function (segment, index) {
-            if (index !== active.segment) return segment
-            if (active.end === 1) return Object.assign({}, segment, { x1: point.x, y1: point.y })
-            return Object.assign({}, segment, { x2: point.x, y2: point.y })
-          })
-        })
+        }).catch(function () {})
       }
 
-      var finishDrag = function (event) {
-        if (dragRef.current) {
+      // High-frequency pointermove: fire-and-forget (noReply) so React never
+      // re-renders while the engine updates hover / drag / pan state.
+      var onPointerMove = function (event) {
+        if (!galInitRef.current) return
+        var point = canvasPoint(event)
+        if (!point) return
+        if (dragRef.current) event.preventDefault()
+        rpc('engine.command', {
+          request: {
+            id: 'gal-move', cmd: 'gal.input', type: 'pointermove', x: point.x, y: point.y,
+            button: dragRef.current ? dragRef.current.button : 0,
+          },
+        }, [], true)
+      }
+
+      var finishPointer = function (event) {
+        var active = dragRef.current
+        dragRef.current = null
+        if (active) {
           try { event.currentTarget.releasePointerCapture(event.pointerId) } catch (ignored) {}
         }
-        dragRef.current = null
-        setDrag(null)
+        var point = canvasPoint(event)
+        if (!point || !galInitRef.current) { setDrag(null); return }
+        event.preventDefault()
+        var type = event.type === 'pointercancel' ? 'pointercancel' : 'pointerup'
+        rpc('engine.command', {
+          request: {
+            id: 'gal-up', cmd: 'gal.input', type: type, x: point.x, y: point.y,
+            button: active ? active.button : event.button,
+          },
+        }).then(function (envelope) {
+          if (envelope && envelope.ok === true && envelope.result && envelope.result.committed === true && Array.isArray(envelope.result.segments)) {
+            var committed = envelope.result.segments
+            setSegments(function (previous) {
+              return committed.map(function (seg, index) {
+                var base = previous[index] || {}
+                return Object.assign({}, base, {
+                  name: base.name || seg.name,
+                  x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2,
+                })
+              })
+            })
+          }
+        }).catch(function () {}).then(function () { setDrag(null) })
       }
 
-      var onPointerLeave = function () {
-        if (!dragRef.current) {
-          hoverRef.current = null
-          setHover(null)
-        }
+      var onPointerLeave = function (event) {
+        if (!galInitRef.current) return
+        var point = canvasPoint(event) || { x: 0, y: 0 }
+        rpc('engine.command', {
+          request: { id: 'gal-leave', cmd: 'gal.input', type: 'pointerleave', x: point.x, y: point.y, button: 0 },
+        }, [], true)
       }
 
       var retry = function () {
@@ -728,9 +678,10 @@ window.__ModuleLoader__.load({
         setGeomResult(null)
         setSegments(INITIAL_SEGMENTS)
         setDrag(null)
-        setHover(null)
         dragRef.current = null
-        hoverRef.current = null
+        transferredRef.current = false
+        galInitRef.current = false
+        sizeRef.current = { width: 0, height: 0, dpr: 1 }
         setBoot({ phase: 'starting', status: '正在重新启动 WASM Worker…', error: null })
         setRevision(function (value) { return value + 1 })
       }
@@ -766,7 +717,7 @@ window.__ModuleLoader__.load({
               ),
               h('h1', { className: 'ax-title' }, 'KiCad ', h('span', null, 'in Browser')),
               h('p', { className: 'ax-subtitle' },
-                'KiCad C++ → Emscripten WASM → Web Worker → React Slot。当前把 M0 原理图 S-expression 解析器与 M1 kimath 几何内核直接放进 DSH 工作台；拖动端点，看真实 KiCad 几何代码在浏览器里计算。',
+                'KiCad C++ → Emscripten WASM → Web Worker → React Slot。当前把 M0 原理图 S-expression 解析器、M1 kimath 几何内核与 KiCad GAL OpenGL 后端（Emscripten WebGL2）直接放进 DSH 工作台；拖动端点，看真实 KiCad 几何代码与 GAL 场景在浏览器里计算和绘制。',
               ),
             ),
             h('div', { className: 'ax-hero-side' },
@@ -798,20 +749,21 @@ window.__ModuleLoader__.load({
               h('div', { className: 'ax-card-head' },
                 h('div', null,
                   h('h2', { className: 'ax-card-title' }, '实时几何 · KiCad SEG'),
-                  h('div', { className: 'ax-card-kicker' }, 'Pointer → Worker → C ABI → libs/kimath → Canvas'),
+                  h('div', { className: 'ax-card-kicker' }, 'Pointer → Worker → KIGFX::OPENGL_GAL → WebGL2'),
                 ),
                 h('div', { className: 'ax-chips' },
-                  h('span', { className: 'ax-chip accent' }, 'WASM 291 KB'),
-                  h('span', { className: 'ax-chip' }, 'libs/kimath'),
+                  h('span', { className: 'ax-chip accent' }, 'KIGFX::OPENGL_GAL'),
+                  h('span', { className: 'ax-chip' }, 'WebGL2 · OffscreenCanvas'),
                 ),
               ),
               h('div', { className: 'ax-canvas-wrap' },
                 h('canvas', {
+                  key: 'autoeda-scene-' + revision,
                   id: 'autoeda-scene', 'data-testid': 'autoeda-scene', ref: canvasRef,
                   className: 'ax-canvas' + (drag ? ' dragging' : ''),
-                  role: 'img', 'aria-label': '可拖拽的 KiCad kimath 两条线段交点演示',
+                  role: 'img', 'aria-label': 'KIGFX::OPENGL_GAL 绘制的 KiCad 2D 画布（WebGL2 OffscreenCanvas）',
                   onPointerDown: onPointerDown, onPointerMove: onPointerMove,
-                  onPointerUp: finishDrag, onPointerCancel: finishDrag, onPointerLeave: onPointerLeave,
+                  onPointerUp: finishPointer, onPointerCancel: finishPointer, onPointerLeave: onPointerLeave,
                 }),
               ),
               h('div', { className: 'ax-geom-metrics' },
@@ -924,7 +876,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ax-footnote' },
             h('span', { className: 'ax-footnote-mark' }, 'SCOPE'),
             h('span', null,
-              '当前已实跑的是 M0（.kicad_sch 解析）与 M1（kimath 几何内核）。ERC/DRC、PCB 布局布线、封装映射与 Gerber 导出尚未接入；上方 SCH → PCB → PKG → Gerber 中只有 SCH 标为 LIVE。',
+              '当前已实跑的是 M0（.kicad_sch 解析）、M1（kimath 几何内核）与 GAL 2D 画布（KIGFX::OPENGL_GAL → WebGL2 OffscreenCanvas，引擎在 Worker 持有单一真值）。ERC/DRC、PCB 布局布线、封装映射与 Gerber 导出尚未接入；上方 SCH → PCB → PKG → Gerber 中只有 SCH 标为 LIVE。',
             ),
           ),
         ),

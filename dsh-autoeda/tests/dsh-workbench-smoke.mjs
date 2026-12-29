@@ -15,8 +15,15 @@
 //   3. the same Worker lazily loads autoeda_engine.wasm, instantiates and
 //      updates a real KiCad TITLE_BLOCK + PAGE_INFO through ae_command_json,
 //      and returns both success and unified error envelopes;
-//   4. a real pointer drag on the canvas endpoint is posted to the Worker and
-//      the returned geometry flips from intersecting to separated.
+//   4. the React workbench transfers #autoeda-scene to the Worker with
+//      transferControlToOffscreen(), where the real KIGFX::OPENGL_GAL creates a
+//      WebGL2 context and draws the command-issued scene (segments, rect,
+//      circle, label); glReadPixels must read back a non-empty multi-color
+//      frame and the main thread must create no Canvas2D/WebGL context;
+//   5. real pointer drag / middle-button pan / wheel events are forwarded to
+//      the engine: the drag moves endpoint A (20,30) -> (95,130) in engine
+//      state, flips the Worker SEG::Intersect result from intersecting to
+//      separated, and the engine counters/camera observe pan + zoom.
 
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -57,7 +64,11 @@ const port = 9800 + Math.floor(Math.random() * 500)
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-autoeda-chrome-'))
 const proc = spawn(chrome, [
   '--headless=new',
-  '--disable-gpu',
+  '--enable-webgl',
+  '--ignore-gpu-blocklist',
+  '--use-gl=angle',
+  '--use-angle=swiftshader',
+  '--enable-unsafe-swiftshader',
   '--no-first-run',
   '--window-size=1500,1000',
   '--remote-debugging-port=' + port,
@@ -120,13 +131,36 @@ try {
     if (message.method === 'Runtime.exceptionThrown') {
       consoleErrors.push('exception: ' + (message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text))
     } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
-      consoleErrors.push('log: ' + message.params.entry.text)
+      // Emscripten's legacy immediate-mode GL emulation prints an informational
+      // notice through console.error when KiCad's compositor first calls glBegin.
+      if (!/WARNING: using emscripten GL .*emulation/.test(message.params.entry.text || '')) {
+        consoleErrors.push('log: ' + message.params.entry.text)
+      }
     }
   }
 
   await send('Runtime.enable')
   await send('Page.enable')
   await send('Log.enable')
+  // Observe how the main thread hands #autoeda-scene to the Worker and prove
+  // that the main thread never creates a Canvas2D/WebGL context for it.
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      window.__galProbe = { transfers: [], mainContexts: [] }
+      const transfer = HTMLCanvasElement.prototype.transferControlToOffscreen
+      if (typeof transfer === 'function') {
+        HTMLCanvasElement.prototype.transferControlToOffscreen = function () {
+          window.__galProbe.transfers.push(this.id || '')
+          return transfer.apply(this, arguments)
+        }
+      }
+      const getContext = HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext = function (type) {
+        window.__galProbe.mainContexts.push({ id: this.id || '', type: String(type) })
+        return getContext.apply(this, arguments)
+      }
+    })()`,
+  })
   await send('Page.navigate', { url })
   console.log('dsh web  : ' + origin + ' (token redacted)')
 
@@ -156,7 +190,7 @@ try {
   await evaluate(`document.querySelector('[data-autoeda-smoke-entry="1"]').click()`)
 
   let snapshot = null
-  const readyDeadline = Date.now() + 45000
+  const readyDeadline = Date.now() + 90000
   while (Date.now() < readyDeadline) {
     await sleep(250)
     snapshot = await evaluate(`(() => {
@@ -193,10 +227,10 @@ try {
   if (!snapshot) throw new Error('workbench never exposed window.__autoeda after clicking the sidebar entry')
   if (snapshot.error) {
     console.log('  error   :', snapshot.status, '|', snapshot.error)
-    console.log('  console :', JSON.stringify(consoleErrors.slice(0, 8)))
+    console.log('  console :', JSON.stringify(consoleErrors.slice(0, 60)))
     throw new Error('workbench reported a boot error')
   }
-  if (!snapshot.ready) throw new Error('workbench did not reach ready state in 45s; status=' + snapshot.status)
+  if (!snapshot.ready) throw new Error('workbench did not reach ready state in 90s; status=' + snapshot.status)
 
   console.log('status   : ' + snapshot.statusText)
   console.log('declared : ' + snapshot.declarationText)
@@ -251,28 +285,89 @@ try {
     snapshot.documentText.includes('error envelope OK') &&
     snapshot.documentText.includes('unknown_command'), snapshot.documentText.slice(0, 320))
 
-  // 3. Real pointer drag: endpoint A (20,30) -> (95,130).
+  // 3. Engine-owned WebGL2 GAL canvas (issue #4): the React workbench handed
+  // #autoeda-scene to the Worker with transferControlToOffscreen(); the real
+  // KIGFX::OPENGL_GAL created the WebGL2 context and drew the command scene.
+  const galState = await evaluate('window.__autoeda.galState()')
+  const galReadback = await evaluate('window.__autoeda.galReadback()')
+  const galProbe = await evaluate('window.__galProbe')
+  console.log('gal      : ' + JSON.stringify({
+    initialized: galState.initialized, renderer: galState.renderer, requestedBackend: galState.requestedBackend,
+    gl: galState.gl, width: galState.width, height: galState.height, dpr: galState.dpr,
+    zoom: galState.zoom, worldScale: galState.worldScale, lookAt: galState.lookAt,
+    frameCount: galState.frameCount, glError: galState.glError, lastRenderError: galState.lastRenderError,
+    sceneCounts: galState.sceneCounts,
+  }))
+  console.log('readback : ' + JSON.stringify(galReadback))
+  console.log('probe    : ' + JSON.stringify(galProbe))
+
+  check('engine initialized a real KIGFX::OPENGL_GAL on WebGL2',
+    galState.initialized === true && galState.renderer === 'KIGFX::OPENGL_GAL' &&
+    galState.requestedBackend === 'WebGL2' && Boolean(galState.gl) && galState.gl.backend === 'WebGL2' &&
+    typeof galState.gl.vendor === 'string' && galState.gl.vendor.length > 0 &&
+    typeof galState.gl.renderer === 'string' && galState.gl.renderer.length > 0 &&
+    typeof galState.gl.version === 'string' && galState.gl.version.length > 0,
+    JSON.stringify(galState.gl))
+  check('GAL rendered frames with zero GL errors',
+    galState.frameCount > 0 && galState.glError === 0 && galState.lastRenderError === '',
+    'frames=' + galState.frameCount + ' glError=' + galState.glError + ' lastRenderError=' + JSON.stringify(galState.lastRenderError))
+  check('GAL scene holds the segments, rect, circle and label issued by commands',
+    galState.sceneCounts.segments === 2 && galState.sceneCounts.rects === 1 &&
+    galState.sceneCounts.circles === 1 && galState.sceneCounts.labels === 1,
+    JSON.stringify(galState.sceneCounts))
+  check('glReadPixels read back a non-empty multi-color WebGL2 frame',
+    galReadback.valid === true && galReadback.readBytes > 0 && galReadback.nonEmpty === true &&
+    galReadback.nonBackgroundPixels > 0 && galReadback.distinctColors > 1 && galReadback.glError === 0,
+    JSON.stringify(galReadback))
+  check('main thread transferred #autoeda-scene to the Worker and created no GL/2D context',
+    galProbe.transfers.filter((id) => id === 'autoeda-scene').length === 1 &&
+    galProbe.mainContexts.filter((entry) => entry.id === 'autoeda-scene').length === 0,
+    JSON.stringify(galProbe))
+
+  // 4. Real pointer events: the React handlers forward them to the Worker; the
+  // engine updates hover / drag / pan / zoom state and only returns geometry
+  // to React when the drag commits on pointerup.
   await evaluate(`document.getElementById('autoeda-scene').scrollIntoView({ block: 'center' })`)
   await sleep(400)
-  const rect = await evaluate(`(() => {
-    const canvas = document.getElementById('autoeda-scene')
-    const box = canvas.getBoundingClientRect()
-    return { left: box.left, top: box.top, w: canvas.clientWidth, h: canvas.clientHeight }
-  })()`)
-  const toScreen = (wx, wy) => ({
-    x: rect.left + 34 + (wx / 180) * (rect.w - 68),
-    y: rect.top + 34 + (wy / 140) * (rect.h - 68),
-  })
-  const from = toScreen(20, 30)
-  const to = toScreen(95, 130)
+  const from = await evaluate('window.__autoeda.worldToClient(20, 30)')
+  const to = await evaluate('window.__autoeda.worldToClient(95, 130)')
+  console.log('drag     : from=' + JSON.stringify(from) + ' to=' + JSON.stringify(to))
 
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y })
+  await sleep(120)
+  const hover = await evaluate('window.__autoeda.galState()')
+  console.log('hover    : ' + JSON.stringify(hover.hover) + ' counters=' + JSON.stringify(hover.counters))
+  check('pointermove forwarded to the engine hit-tests endpoint A in engine state',
+    Boolean(hover.hover) && hover.hover.segment === 0 && hover.hover.end === 0 &&
+    hover.pointer.inside === true && hover.counters.inputEvents > 0,
+    JSON.stringify(hover.hover))
+
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 })
+  let midDrag = null
   for (let step = 1; step <= 8; step++) {
     const t = step / 8
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, button: 'left', buttons: 1 })
     await sleep(30)
+    if (step === 5) {
+      midDrag = await evaluate(`(async () => {
+        const state = await window.__autoeda.galState()
+        return {
+          engineSegment: state.segments[0],
+          engineDrag: state.drag,
+          dragMoves: state.counters.dragMoves,
+          reactSegment: window.__autoeda.segments[0],
+          geomResult: window.__autoeda.geomResult,
+        }
+      })()`)
+    }
   }
+  console.log('midDrag  : ' + JSON.stringify(midDrag))
+  check('high-frequency pointermove updates engine drag state without a React state update',
+    Boolean(midDrag) && midDrag.dragMoves >= 5 && Boolean(midDrag.engineDrag) && midDrag.engineDrag.segment === 0 &&
+    midDrag.engineSegment.x1 !== 20 && midDrag.reactSegment.x1 === 20 && midDrag.reactSegment.y1 === 30 &&
+    Boolean(midDrag.geomResult) && midDrag.geomResult.intersects === true,
+    JSON.stringify(midDrag))
+
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1 })
 
   let after = null
@@ -291,11 +386,57 @@ try {
     if (after?.geomResult && after.geomResult.intersects === false) break
   }
   if (!after) throw new Error('no geometry result after the pointer drag')
+  const afterCommit = await evaluate('window.__autoeda.galState()')
   console.log('dragged  : ' + JSON.stringify(after.geomResult) + ' segA=' + JSON.stringify(after.segments[0]) + ' hitText=' + after.hitText + ' distanceText=' + after.distanceText)
+  console.log('commit   : ' + JSON.stringify(afterCommit.counters) + ' drag=' + JSON.stringify(afterCommit.drag))
 
-  check('drag moved endpoint A to ~(95,130)', after.segments[0].x1 === 95 && after.segments[0].y1 === 130, '(' + after.segments[0].x1 + ',' + after.segments[0].y1 + ')')
+  check('drag moved endpoint A to (95,130) in engine and React state',
+    after.segments[0].x1 === 95 && after.segments[0].y1 === 130 &&
+    afterCommit.segments[0].x1 === 95 && afterCommit.segments[0].y1 === 130 && afterCommit.drag === null &&
+    afterCommit.counters.commits === 1,
+    '(' + after.segments[0].x1 + ',' + after.segments[0].y1 + ')')
   check('after drag SEG::Intersect has no hit', after.geomResult.intersects === false && after.geomResult.hit === null, JSON.stringify(after.geomResult))
   check('after drag SEG::Distance > 0', after.geomResult.distance > 0, 'distance=' + after.geomResult.distance)
+  check('React hit label follows the committed engine geometry', after.hitText.includes('不相交'), after.hitText)
+
+  // 5. Middle-button drag pans and the wheel zooms the GAL camera in the engine.
+  const beforePan = await evaluate('window.__autoeda.galState()')
+  const panFrom = await evaluate('window.__autoeda.worldToClient(90, 70)')
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: panFrom.x, y: panFrom.y, button: 'middle', buttons: 4, clickCount: 1 })
+  for (let step = 1; step <= 4; step++) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: panFrom.x + step * 18, y: panFrom.y + step * 10, button: 'middle', buttons: 4 })
+    await sleep(30)
+  }
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: panFrom.x + 72, y: panFrom.y + 40, button: 'middle', buttons: 0, clickCount: 1 })
+
+  let afterPan = null
+  const panDeadline = Date.now() + 5000
+  while (Date.now() < panDeadline) {
+    await sleep(100)
+    afterPan = await evaluate('window.__autoeda.galState()')
+    if (afterPan.counters.panMoves > 0 && afterPan.panning === false && Math.hypot(afterPan.lookAt.x - beforePan.lookAt.x, afterPan.lookAt.y - beforePan.lookAt.y) > 0.01) break
+  }
+  console.log('pan      : lookAt ' + JSON.stringify(beforePan.lookAt) + ' -> ' + JSON.stringify(afterPan.lookAt) + ' panMoves=' + afterPan.counters.panMoves)
+  check('middle-button drag panned the engine camera and counted pan moves',
+    afterPan.counters.panMoves > 0 && afterPan.panning === false &&
+    Math.hypot(afterPan.lookAt.x - beforePan.lookAt.x, afterPan.lookAt.y - beforePan.lookAt.y) > 0.01,
+    JSON.stringify(afterPan.lookAt))
+
+  const beforeWheel = await evaluate('window.__autoeda.galState()')
+  const wheelAt = await evaluate('window.__autoeda.worldToClient(90, 70)')
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: wheelAt.x, y: wheelAt.y, deltaX: 0, deltaY: -240 })
+  let afterWheel = null
+  const wheelDeadline = Date.now() + 5000
+  while (Date.now() < wheelDeadline) {
+    await sleep(100)
+    afterWheel = await evaluate('window.__autoeda.galState()')
+    if (afterWheel.counters.wheelEvents > beforeWheel.counters.wheelEvents && afterWheel.zoom !== beforeWheel.zoom) break
+  }
+  console.log('wheel    : zoom ' + beforeWheel.zoom + ' -> ' + afterWheel.zoom + ' wheelEvents=' + afterWheel.counters.wheelEvents + ' frames=' + afterWheel.frameCount)
+  check('wheel event zoomed the engine camera anchored at the pointer',
+    afterWheel.counters.wheelEvents > beforeWheel.counters.wheelEvents && afterWheel.zoom !== beforeWheel.zoom &&
+    afterWheel.frameCount > beforeWheel.frameCount && afterWheel.glError === 0,
+    'zoom=' + beforeWheel.zoom + '->' + afterWheel.zoom)
 
   if (screenshot) {
     // The drag scrolled the workbench so the canvas was centred; bring the hero
@@ -308,13 +449,13 @@ try {
     console.log('screenshot: ' + path.resolve(screenshot) + ' (' + fs.statSync(screenshot).size + ' bytes)')
   }
 
-  if (consoleErrors.length) console.log('console errors: ' + JSON.stringify(consoleErrors.slice(0, 8)))
+  if (consoleErrors.length) console.log('console errors: ' + JSON.stringify(consoleErrors.slice(0, 60)))
   const pass = checks.every((item) => item.pass) && consoleErrors.length === 0
   console.log('browser smoke (DSH React slot): ' + (pass ? 'PASS' : 'FAIL'))
   process.exitCode = pass ? 0 : 1
 } catch (error) {
   console.log('smoke error: ' + (error?.message ?? error))
-  if (consoleErrors.length) console.log('console errors: ' + JSON.stringify(consoleErrors.slice(0, 8)))
+  if (consoleErrors.length) console.log('console errors: ' + JSON.stringify(consoleErrors.slice(0, 60)))
   process.exitCode = 1
 } finally {
   try { ws?.close() } catch {}

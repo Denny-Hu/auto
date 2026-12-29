@@ -13,6 +13,7 @@ node_modules/
 # Generated autoeda artifacts
 autoeda-engine/dist/
 autoeda-engine/build/out/
+autoeda-engine/build/generated/
 autoeda-out/
 *.kicad_prl
 

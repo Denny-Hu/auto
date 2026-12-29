@@ -5,6 +5,8 @@
 
 #include <emscripten/emscripten.h>
 
+#include "gal_canvas.h"
+
 #include <page_info.h>
 #include <title_block.h>
 #include <nlohmann/json.hpp>
@@ -59,7 +61,7 @@ Json engineInfo()
     return { { "abi", 1 },
              { "core", "kicad-cpp" },
              { "documentClass", "KICAD_TITLE_BLOCK+PAGE_INFO" },
-             { "commands", { "engine.info", "document.create", "document.get", "document.set" } } };
+             { "commands", { "engine.info", "document.create", "document.get", "document.set", "gal.init", "gal.resize", "gal.setScene", "gal.input", "gal.wheel", "gal.state", "gal.readback" } } };
 }
 
 Json documentSnapshot( const DocumentState& aDocument )
@@ -143,6 +145,9 @@ std::string handleCommand( const std::string& aRequest )
 
     if( command == "engine.info" )
         return successEnvelope( id, cmd, engineInfo() ).dump();
+
+    if( autoeda::isGalCommand( command ) )
+        return autoeda::handleGalCommand( parsed );
 
     if( command == "document.create" )
     {

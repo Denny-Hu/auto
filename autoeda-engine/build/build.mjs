@@ -165,6 +165,8 @@ if (args.checkOnly) {
 
 if (args.clean) safeRemoveBuildDir()
 
+runCommand(process.execPath, [path.join(HERE, 'generate-gal-shaders.mjs')])
+
 runCommand('cmake', [
   '-S', MODULE_ROOT,
   '-B', BUILD_DIR,

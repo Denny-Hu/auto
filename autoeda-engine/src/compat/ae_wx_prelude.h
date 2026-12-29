@@ -2,6 +2,7 @@
 // autoeda-engine compatibility layer: force-included wxBase constants for KiCad common sources.
 #pragma once
 
+#include <functional>
 #include <wx/defs.h>
 #include <wx/string.h>
 

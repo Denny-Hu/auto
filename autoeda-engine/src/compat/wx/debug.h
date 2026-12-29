@@ -20,15 +20,19 @@
 #endif
 
 #ifndef wxCHECK
-#define wxCHECK( cond, ret ) if( !( cond ) ) return ( ret )
+#define wxCHECK( cond, ret ) if( !( cond ) ) return ret
 #endif
 
 #ifndef wxCHECK_MSG
-#define wxCHECK_MSG( cond, ret, msg ) if( !( cond ) ) return ( ret )
+#define wxCHECK_MSG( cond, ret, msg ) if( !( cond ) ) return ret
 #endif
 
 #ifndef wxCHECK_RET
 #define wxCHECK_RET( cond, msg ) if( !( cond ) ) return
+#endif
+
+#ifndef wxLogVerbose
+#define wxLogVerbose( ... ) ( (void) 0 )
 #endif
 
 #ifndef wxLogDebug
