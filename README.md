@@ -21,7 +21,7 @@
 | 组件 | 位置 | 版本 / 提交 |
 | --- | --- | --- |
 | DeepSeek Harness | `deepseek-harness/`（git 子模块） | `dsh-v0.4.0-rc.1`，`a27af8b2726eccfcbdbffc1c79b5100248bb81bc` |
-| KiCad 源码镜像 | `kicad-source/`（git 子模块） | `10.0.5`，`18fb9289ff0efdca53c0352ed81a0973f0a6b58c` |
+| KiCad 源码镜像 | `kicad-source/`（git 子模块） | `10.0.9`，`dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3` |
 | DSH × KiCad 插件 | `dsh-autoeda/` | `@auto/dsh-autoeda` 0.1.0 |
 | WASM 诊断切片（M1） | `kicad-wasm/` | 0.2.0 / M1（KiCad `libs/sexpr` + `libs/kimath`） |
 | 独立 WASM 引擎（文档对象命令总线） | `autoeda-engine/` | engine 0.1.0 / ABI 1；Emscripten `7.0.5`；KiCad `10.0.5` |
@@ -32,12 +32,19 @@
 `autoeda-engine/` 是独立的 WASM 引擎模块与预构建交付包，`versions.json` 是声明式版本事实源，
 `dsh-autoeda/prebuilt/autoeda-engine/` 随 DSH 插件直接交付，终端用户无需安装 Emscripten 或 KiCad。
 
+> 2026-12-29（issue #53）：`kicad-source/` 子模块已从 10.0.5 升级到上游稳定版 10.0.9
+> （`dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3`）。表中 `autoeda-engine`、`kicad-wasm` 与
+> `dsh-autoeda/prebuilt/` 的预构建 WASM、`autoeda-engine/versions.json` 声明以及本机
+> `kicad-cli 10.0.5` 的实测记录仍是 10.0.5 构建产物，未随子模块重新编译；
+> `autoeda-engine/build/build.mjs` 会校验 `versions.json` 与子模块 `KiCadVersion.cmake` 一致，
+> 因此在按 10.0.9 重新编译发布前，该构建检查会报版本不一致。
+
 ## 目录
 
 ```text
 auto/
 ├─ deepseek-harness/   # DeepSeek Harness 上游源码（子模块）
-├─ kicad-source/       # KiCad 10.0.5 源码镜像（子模块）
+├─ kicad-source/       # KiCad 10.0.9 源码镜像（子模块）
 ├─ dsh-autoeda/        # 原生 DSH 插件 + Python 硬件引擎 + 预构建 WASM + 测试
 ├─ kicad-wasm/         # KiCad C++ 逻辑层 → Emscripten WASM 诊断切片（M1）
 ├─ autoeda-engine/     # 独立 autoeda_engine WASM 构建、版本声明与预构建发布

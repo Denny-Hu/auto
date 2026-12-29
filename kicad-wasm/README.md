@@ -38,7 +38,7 @@ M0 已把 KiCad 10.0.5 的 `libs/sexpr` 编译成单线程 WASM：直接用 KiCa
 
 ## 依赖
 
-- `kicad-source/` 子模块（固定 10.0.5）已初始化；
+- `kicad-source/` 子模块已初始化（2026-12-29 起检出 10.0.9；M0/M1 既有产物与实测记录基于 10.0.5，尚未按 10.0.9 重编）；
 - Emscripten SDK（本机 `C:\work\emsdk`，默认路径；可用 `-Emsdk` 覆盖）；
 - Node.js 20+（运行烟测与静态服务器）；
 - Chrome 或 Edge（运行浏览器烟测）。

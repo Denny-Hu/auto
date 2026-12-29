@@ -4,4 +4,4 @@
 [submodule "kicad-source"]
 	path = kicad-source
 	url = https://github.com/KiCad/kicad-source-mirror.git
-	branch = 10.0.5
+	branch = 10.0.9

@@ -12,7 +12,7 @@
 | `engine` | `0.1.0` | 本模块引擎版本 |
 | `api` | `1` | C ABI 版本（`ae_engine_abi()` 返回 `1`） |
 | `emscripten` | `7.0.5` | 固定构建工具链，仅声明，不写入 WASM 二进制 |
-| `kicad` | `10.0.5` | `kicad-source/` 子模块的固定版本 |
+| `kicad` | `10.0.5` | `versions.json` 声明的构建版本（`kicad-source/` 子模块已于 2026-12-29 升至 10.0.9，尚未按 10.0.9 重编） |
 | `artifact` | `autoeda_engine.wasm` | WASM 产物名 |
 | `loader` | `autoeda_engine.js` | Emscripten loader 名 |
 | `license` | `GPL-3.0-or-later` | 衍生自 KiCad C++ 的产物许可 |
