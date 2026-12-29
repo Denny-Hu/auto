@@ -23,7 +23,7 @@ if (!fs.existsSync(distJs)) {
 }
 
 const input = path.resolve(
-  process.argv[2] ?? path.join(wasmRoot, 'samples', '8051_min_system.kicad_sch'),
+  process.argv[2] ?? path.join(repoRoot, 'autoeda-web', 'samples', '8051_min_system.kicad_sch'),
 );
 
 const require = createRequire(import.meta.url);

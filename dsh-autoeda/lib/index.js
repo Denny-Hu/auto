@@ -568,7 +568,7 @@ export function wasmAssetFor(pathname, { root = wasmRoot(), engineRoot = autoeda
   const asset = WASM_ASSETS.get(key)
   if (!asset) return undefined
   const filePath = asset.bundledWorker
-    ? path.join(HERE, 'autoeda-worker.js')
+    ? path.join(REPO_ROOT, 'autoeda-web', 'lib', 'worker.js')
     : path.resolve(asset.delivery === 'engine' ? engineRoot : root, asset.relativePath)
   return { filePath, contentType: asset.contentType, delivery: asset.delivery }
 }

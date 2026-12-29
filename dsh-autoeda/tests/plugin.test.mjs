@@ -304,14 +304,14 @@ test('generate reports design errors and refuses to write outside the working di
 
 test('package manifest exposes the DSH Web React client bundle', () => {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
-  assert.equal(pkg.exports['./client'], './lib/client.js')
+  assert.equal(pkg.exports['./client'], '../autoeda-web/lib/client.js')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.ok(pkg.files.includes('prebuilt'))
   assert.deepEqual(pkg.dsh.client.inject, [
     '@deepseek-ai/dsh-client-ui-layout',
     '@deepseek-ai/dsh-client-ui-sidebar',
   ])
-  const client = readFileSync(path.join(ROOT, 'lib', 'client.js'), 'utf8')
+  const client = readFileSync(path.join(ROOT, '..', 'autoeda-web', 'lib', 'client.js'), 'utf8')
   assert.match(client, /window\.__ModuleLoader__\.load/)
   assert.match(client, /id: '@auto\/dsh-autoeda'/)
   assert.match(client, /name: 'sidebar\.panellist'/)
@@ -323,7 +323,7 @@ test('package manifest exposes the DSH Web React client bundle', () => {
   assert.match(client, /id: 'autoeda-declaration'/)
   assert.match(client, /engine\.command/)
   assert.match(client, /id: 'autoeda-document'/)
-  const worker = readFileSync(path.join(ROOT, 'lib', 'autoeda-worker.js'), 'utf8')
+  const worker = readFileSync(path.join(ROOT, '..', 'autoeda-web', 'lib', 'worker.js'), 'utf8')
   assert.match(worker, /importScripts\('\.\/kicad_wasm\.js'\)/)
   assert.match(worker, /importScripts\('\.\/autoeda_engine\.js'\)/)
   assert.match(worker, /self\.createAutoedaEngine/)
@@ -346,7 +346,7 @@ test('wasmAssetFor resolves only the fixed same-origin allowlist', () => {
   )
   assert.equal(
     wasmAssetFor('/autoeda-wasm/worker.js').filePath,
-    path.join(ROOT, 'lib', 'autoeda-worker.js'),
+    path.join(ROOT, '..', 'autoeda-web', 'lib', 'worker.js'),
   )
   assert.equal(wasmAssetFor('/autoeda-wasm/nope'), undefined)
   assert.equal(wasmAssetFor('/autoeda-wasm/../package.json'), undefined)

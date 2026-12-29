@@ -83,7 +83,7 @@ if ($Publish) {
     New-Item -ItemType Directory -Force -Path $PrebuiltDist, $PrebuiltSamples | Out-Null
     Copy-Item -LiteralPath (Join-Path $Dist "kicad_wasm.js") -Destination $PrebuiltDist -Force
     Copy-Item -LiteralPath (Join-Path $Dist "kicad_wasm.wasm") -Destination $PrebuiltDist -Force
-    Copy-Item -LiteralPath (Join-Path $WasmRoot "samples\8051_min_system.kicad_sch") -Destination $PrebuiltSamples -Force
+    Copy-Item -LiteralPath (Join-Path $RepoRoot "autoeda-web\samples\8051_min_system.kicad_sch") -Destination $PrebuiltSamples -Force
     Copy-Item -LiteralPath (Join-Path $KicadSource "LICENSE.GPLv3") -Destination (Join-Path $Prebuilt "LICENSE-GPL-3.0-or-later") -Force
     Write-Host "[kicad-wasm] published prebuilt artifacts to $Prebuilt"
 }
