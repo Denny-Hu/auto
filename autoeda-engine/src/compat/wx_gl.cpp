@@ -342,11 +342,12 @@ void wxGLCanvas::SetSwapInterval( int )
 {
 }
 
-void wxGLCanvas::SwapBuffers()
+bool wxGLCanvas::SwapBuffers()
 {
     // OffscreenCanvas contexts created without explicitSwapControl present
     // themselves automatically after each task; an explicit commit here would
     // require the explicit-swap extension.
+    return true;
 }
 
 // KiCad's kicad_gl/gl_utils.cpp is platform-specific (EGL/GLX/WGL) and is not

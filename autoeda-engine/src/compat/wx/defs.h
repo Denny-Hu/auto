@@ -46,6 +46,11 @@ typedef int wxCoord;
 #define wxCHECK_VERSION( major, minor, release ) 0
 #define wxCHECK2( cond, op ) if( !( cond ) ) { op; }
 
+// KiCad 10.0.9 uses wxUnusedVar() in non-Windows branches of the GAL.
+#ifndef wxUnusedVar
+#define wxUnusedVar( x ) ( (void) ( x ) )
+#endif
+
 #ifndef wxALPHA_OPAQUE
 #define wxALPHA_OPAQUE 255
 #endif

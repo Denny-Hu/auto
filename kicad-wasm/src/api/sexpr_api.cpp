@@ -1,4 +1,4 @@
-// kicad-wasm / M0: KiCad 10.0.5 libs/sexpr S-expression C ABI for JS
+// kicad-wasm / M0: KiCad 10.0.9 libs/sexpr S-expression C ABI for JS
 //
 // Plain C ABI over JSON strings; the Worker owns the JS command bus.
 // Inputs are UTF-8 (kicad_sch / kicad_pcb / kicad_sym / kicad_mod text).
@@ -112,7 +112,7 @@ extern "C"
 
 EMSCRIPTEN_KEEPALIVE const char* kw_wasm_version()
 {
-    g_scratch = "kicad-wasm 0.2.0 / M1 sexpr+kimath (KiCad 10.0.5, Emscripten 7.0.5)";
+    g_scratch = "kicad-wasm 0.2.0 / M1 sexpr+kimath (KiCad 10.0.9, Emscripten 7.0.5)";
     return g_scratch.c_str();
 }
 

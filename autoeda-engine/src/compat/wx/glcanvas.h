@@ -85,6 +85,14 @@ public:
         return aContext ? SetCurrent( *aContext ) : false;
     }
 
+    static bool IsDisplaySupported( const wxGLAttributes& aAttribs )
+    {
+        // WebGL2 has no wxWidgets pixel-format list to probe; KiCad only calls
+        // this for the optional Windows copy-swap path.
+        (void) aAttribs;
+        return false;
+    }
+
     void SetSwapInterval( int aInterval );
-    void SwapBuffers();
+    virtual bool SwapBuffers();
 };

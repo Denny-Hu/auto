@@ -43,7 +43,7 @@ reused from the open-source project below.
 ## Bundled autoeda_engine prebuilt (KiCad-derived, GPL-3.0-or-later)
 
 - `prebuilt/autoeda-engine/autoeda_engine.wasm` and `prebuilt/autoeda-engine/autoeda_engine.js` are
-  build outputs derived from KiCad 10.0.5 C++ sources (primarily `libs/kimath` and `libs/sexpr`).
+  build outputs derived from KiCad 10.0.9 C++ sources (primarily `libs/kimath` and `libs/sexpr`).
 - These prebuilt artifacts are distributed under **GPL-3.0-or-later**. Their corresponding source is the
   pinned `kicad-source` submodule together with `autoeda-engine/` and its reproducible build script.
 - The verbatim GPL license text is bundled at
@@ -58,7 +58,7 @@ reused from the open-source project below.
 ## Bundled kicad-wasm prebuilt (KiCad-derived, GPL-3.0-or-later)
 
 - `prebuilt/kicad-wasm/dist/kicad_wasm.js` and `prebuilt/kicad-wasm/dist/kicad_wasm.wasm` are build
-  outputs derived from KiCad 10.0.5 C++ sources (`libs/sexpr` for M0 and `libs/kimath` for M1).
+  outputs derived from KiCad 10.0.9 C++ sources (`libs/sexpr` for M0 and `libs/kimath` for M1).
 - These prebuilt artifacts are distributed under **GPL-3.0-or-later**. Their corresponding source is the
   pinned `kicad-source` submodule together with `kicad-wasm/` and `kicad-wasm/build/build.ps1`.
 - The verbatim GPL license text is bundled at

@@ -344,15 +344,18 @@ try {
   console.log('errorEnv : ' + JSON.stringify(snapshot.errorEnvelope))
 
   check('workbench reached ready state', snapshot.ready === true, snapshot.statusText)
-  check('engine declaration pins Emscripten 7.0.5 / KiCad 10.0.5 / engine 0.1.0 / ABI 1',
-    snapshot.declaration.emscripten === '7.0.5' && snapshot.declaration.kicad === '10.0.5' &&
+  check('engine declaration pins Emscripten 7.0.5 / KiCad 10.0.9 / engine 0.1.0 / ABI 1',
+    snapshot.declaration.emscripten === '7.0.5' && snapshot.declaration.kicad === '10.0.9' &&
     snapshot.declaration.engine === '0.1.0' && snapshot.declaration.api === 1 &&
     snapshot.declaration.artifact === 'autoeda_engine.wasm' && snapshot.declaration.loader === 'autoeda_engine.js' &&
     snapshot.declaration.license === 'GPL-3.0-or-later',
     JSON.stringify(snapshot.declaration))
   check('declaration is rendered in the React workbench',
-    snapshot.declarationText.includes('Emscripten 7.0.5') && snapshot.declarationText.includes('KiCad 10.0.5') &&
+    snapshot.declarationText.includes('Emscripten 7.0.5') && snapshot.declarationText.includes('KiCad 10.0.9') &&
     snapshot.declarationText.includes('engine 0.1.0'), snapshot.declarationText)
+  check('kicad-wasm ping emits KiCad 10.0.9',
+    typeof snapshot.ping?.version === 'string' && snapshot.ping.version.includes('KiCad 10.0.9'),
+    String(snapshot.ping?.version ?? ''))
   check('kimath selftest 8/8 PASS', snapshot.selftest.ok === true && snapshot.selftest.passed === 8 && snapshot.selftest.total === 8, snapshot.selftest.passed + '/' + snapshot.selftest.total)
   check('8051 sample parsed by KiCad sexpr', snapshot.parser.root === 'kicad_sch' && snapshot.parser.nodes === 15893, 'root=' + snapshot.parser.root + ' nodes=' + snapshot.parser.nodes)
   const initial = snapshot.geomResult

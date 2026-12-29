@@ -3,7 +3,7 @@
   "engine": "0.1.0",
   "api": 1,
   "emscripten": "7.0.5",
-  "kicad": "10.0.5",
+  "kicad": "10.0.9",
   "artifact": "autoeda_engine.wasm",
   "loader": "autoeda_engine.js",
   "license": "GPL-3.0-or-later"

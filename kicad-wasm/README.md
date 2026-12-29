@@ -9,7 +9,7 @@
 
 ## 当前状态：M1（可验证）
 
-M0 已把 KiCad 10.0.5 的 `libs/sexpr` 编译成单线程 WASM：直接用 KiCad 自己的 `SEXPR::AsString()`
+M0 已把 KiCad 10.0.9 的 `libs/sexpr` 编译成单线程 WASM：直接用 KiCad 自己的 `SEXPR::AsString()`
 对 8051 最小系统 `.kicad_sch` 做解析 → 格式化 → 再解析往返。M1 又把 `libs/kimath` 的几何内核编进
 同一个 WASM，并由浏览器页面实时驱动：
 
@@ -33,12 +33,16 @@ M0 已把 KiCad 10.0.5 的 `libs/sexpr` 编译成单线程 WASM：直接用 KiCa
 - Node 与真实无头 Chrome（Web Worker + CDP 真实指针拖动，`hit [85,72] → null`、`distance 0 → 53`）
   两条路径均 PASS；M0 解析器回归仍 PASS。
 
+2026-12-30 按 KiCad 10.0.9 重编后复测：`kicad_wasm.js` 13,022 字节、`kicad_wasm.wasm` 291,866 字节；
+`ping` 上报 `kicad-wasm 0.2.0 / M1 sexpr+kimath (KiCad 10.0.9, Emscripten 7.0.5)`；M0 往返统计一致
+（117,944 字符 → 15,893 节点 / 5,108 列表 / 最大深度 9 → 132,387 字符），M1 8/8 检查与动态 ABI 检查 PASS。
+
 > 这是引擎地基验证，不是最终工作台：目前还没有原理图绘制、ERC、PCB/DRC、布线或导出 UI。
 > 后续里程碑按 `docs/wasm-milestones/` 逐片推进。
 
 ## 依赖
 
-- `kicad-source/` 子模块已初始化（2026-12-29 起检出 10.0.9；M0/M1 既有产物与实测记录基于 10.0.5，尚未按 10.0.9 重编）；
+- `kicad-source/` 子模块已初始化并固定检出 10.0.9（`dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3`）；M0/M1 产物已按 10.0.9 重编；
 - Emscripten SDK（本机 `C:\work\emsdk`，默认路径；可用 `-Emsdk` 覆盖）；
 - Node.js 20+（运行烟测与静态服务器）；
 - Chrome 或 Edge（运行浏览器烟测）。

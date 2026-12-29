@@ -34,6 +34,14 @@
 #ifndef GLAD_GL_EXT_geometry_shader4
 #define GLAD_GL_EXT_geometry_shader4 0
 #endif
+// KiCad 10.0.9 queries free VRAM through NVX/ATI driver extensions to size GPU
+// vertex buffers. WebGL2 exposes no such query, so report both as absent.
+#ifndef GLAD_GL_NVX_gpu_memory_info
+#define GLAD_GL_NVX_gpu_memory_info 0
+#endif
+#ifndef GLAD_GL_ATI_meminfo
+#define GLAD_GL_ATI_meminfo 0
+#endif
 
 #ifndef AE_GL_MAP_BUFFER_COMPAT_DEFINED
 #define AE_GL_MAP_BUFFER_COMPAT_DEFINED

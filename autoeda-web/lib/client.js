@@ -271,7 +271,7 @@ window.__ModuleLoader__.load({
     function validateDeclaration(value) {
       var declaration = value && typeof value === 'object' ? value : {}
       if (declaration.emscripten !== '7.0.5') throw new Error('versions.json: expected Emscripten 7.0.5, got ' + declaration.emscripten)
-      if (declaration.kicad !== '10.0.5') throw new Error('versions.json: expected KiCad 10.0.5, got ' + declaration.kicad)
+      if (declaration.kicad !== '10.0.9') throw new Error('versions.json: expected KiCad 10.0.9, got ' + declaration.kicad)
       if (declaration.api !== 1) throw new Error('versions.json: expected ABI 1, got ' + declaration.api)
       if (declaration.artifact !== 'autoeda_engine.wasm') throw new Error('versions.json: unexpected artifact ' + declaration.artifact)
       if (declaration.loader !== 'autoeda_engine.js') throw new Error('versions.json: unexpected loader ' + declaration.loader)

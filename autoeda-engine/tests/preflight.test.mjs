@@ -30,7 +30,7 @@ test('version declaration pins the supported build inputs', () => {
   assert.equal(VERSIONS.schemaVersion, 1)
   assert.equal(VERSIONS.engine, '0.1.0')
   assert.equal(VERSIONS.emscripten, '7.0.5')
-  assert.equal(VERSIONS.kicad, '10.0.5')
+  assert.equal(VERSIONS.kicad, '10.0.9')
   assert.equal(VERSIONS.api, 1)
   assert.equal(VERSIONS.artifact, 'autoeda_engine.wasm')
   assert.equal(VERSIONS.loader, 'autoeda_engine.js')

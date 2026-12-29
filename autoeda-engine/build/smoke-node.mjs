@@ -35,7 +35,7 @@ function check(name, pass, detail) {
 console.log('artifact : ' + artifactDir)
 console.log('declared : engine=' + meta.engine + ' emscripten=' + meta.emscripten + ' kicad=' + meta.kicad)
 check('Emscripten declaration is pinned to 7.0.5', meta.emscripten === '7.0.5', String(meta.emscripten))
-check('KiCad declaration is pinned to 10.0.5', meta.kicad === '10.0.5', String(meta.kicad))
+check('KiCad declaration is pinned to 10.0.9', meta.kicad === '10.0.9', String(meta.kicad))
 check('engine version is declared', typeof meta.engine === 'string' && /^\d+\.\d+\.\d+$/.test(meta.engine), String(meta.engine))
 check('license declaration is GPL-3.0-or-later', meta.license === 'GPL-3.0-or-later', String(meta.license))
 check('artifact name is autoeda_engine.wasm', meta.artifact === 'autoeda_engine.wasm', String(meta.artifact))

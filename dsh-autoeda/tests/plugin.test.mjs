@@ -324,7 +324,7 @@ test('package manifest exposes the DSH Web React client bundle', () => {
   assert.match(client, /name: 'main', key: PANEL_ID/)
   assert.match(client, /var VERSIONS_URL = '\/autoeda-wasm\/versions\.json'/)
   assert.match(client, /declaration\.emscripten !== '7\.0\.5'/)
-  assert.match(client, /declaration\.kicad !== '10\.0\.5'/)
+  assert.match(client, /declaration\.kicad !== '10\.0\.9'/)
   assert.match(client, /declaration\.engine !== '0\.1\.0'/)
   assert.match(client, /id: 'autoeda-declaration'/)
   assert.match(client, /engine\.command/)
@@ -437,7 +437,7 @@ test('wasm route serves engine metadata and gives an actionable 503 when prebuil
     engine: '0.1.0',
     api: 1,
     emscripten: '7.0.5',
-    kicad: '10.0.5',
+    kicad: '10.0.9',
     artifact: 'autoeda_engine.wasm',
     loader: 'autoeda_engine.js',
     license: 'GPL-3.0-or-later',

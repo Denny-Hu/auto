@@ -24,7 +24,7 @@
 | KiCad 源码镜像 | `kicad-source/`（git 子模块） | `10.0.9`，`dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3` |
 | DSH × KiCad 插件 | `dsh-autoeda/` | `@auto/dsh-autoeda` 0.1.0 |
 | WASM 诊断切片（M1） | `kicad-wasm/` | 0.2.0 / M1（KiCad `libs/sexpr` + `libs/kimath`） |
-| 独立 WASM 引擎（文档对象命令总线） | `autoeda-engine/` | engine 0.1.0 / ABI 1；Emscripten `7.0.5`；KiCad `10.0.5` |
+| 独立 WASM 引擎（文档对象命令总线） | `autoeda-engine/` | engine 0.1.0 / ABI 1；Emscripten `7.0.5`；KiCad `10.0.9` |
 
 两个上游都以子模块引用，不改写其源码。现有 `dsh-autoeda` 插件运行期调用本机已安装的 `kicad-cli`
 和 KiCad 符号库；`kicad-wasm/` 用 Emscripten 把选定的 KiCad C++ 源文件编译为浏览器 WASM
@@ -33,11 +33,11 @@
 `dsh-autoeda/prebuilt/autoeda-engine/` 随 DSH 插件直接交付，终端用户无需安装 Emscripten 或 KiCad。
 
 > 2026-12-29（issue #53）：`kicad-source/` 子模块已从 10.0.5 升级到上游稳定版 10.0.9
-> （`dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3`）。表中 `autoeda-engine`、`kicad-wasm` 与
-> `dsh-autoeda/prebuilt/` 的预构建 WASM、`autoeda-engine/versions.json` 声明以及本机
-> `kicad-cli 10.0.5` 的实测记录仍是 10.0.5 构建产物，未随子模块重新编译；
-> `autoeda-engine/build/build.mjs` 会校验 `versions.json` 与子模块 `KiCadVersion.cmake` 一致，
-> 因此在按 10.0.9 重新编译发布前，该构建检查会报版本不一致。
+> （`dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3`）。2026-12-30 已完成 10.0.9 集成：
+> `autoeda-engine/versions.json` 声明与 `build.mjs` 版本门禁、`kicad-wasm/`（M0/M1）WASM 产物与
+> 上报版本字符串（`KiCad 10.0.9`），以及 `dsh-autoeda/prebuilt/` 下的引擎与 `kicad-wasm` 预构建，
+> 均已按 10.0.9 重新编译并发布。本机 `kicad-cli 10.0.5` 的实测记录是当时安装的 10.0.5 CLI 产物，
+> 与 WASM 引擎构建版本无关，保持原样。
 
 ## 目录
 
@@ -83,7 +83,7 @@ auto/
 [`docs/wasm-milestones/2026-12-28-dsh-slot/`](docs/wasm-milestones/2026-12-28-dsh-slot/README.md)。
 
 **Issue #2：WASM 构建与预构建交付骨架（2026-12-28）**：新增独立 `autoeda-engine/` 模块与
-`autoeda_engine.wasm` 预构建。Emscripten 固定 `7.0.5`、KiCad 固定 `10.0.5`，两者由
+`autoeda_engine.wasm` 预构建。Emscripten 固定 `7.0.5`、KiCad 固定 `10.0.9`，两者由
 `autoeda-engine/versions.json` 声明并在 preflight 中与真实工具链/子模块核对；Emscripten 版本号只作声明，
 不编入 WASM 二进制。`node autoeda-engine\build\build.mjs --clean --publish` 一条命令重建并发布到
 `dsh-autoeda/prebuilt/autoeda-engine/`，DSH 同源路由提供 `autoeda_engine.js` / `.wasm` / `versions.json`，
@@ -307,9 +307,9 @@ PCB 自动布局布线或电路仿真。
   [`LuYanFCP/dsh-kicad`](https://github.com/LuYanFCP/dsh-kicad)，来源与改动见
   `dsh-autoeda/THIRD_PARTY_NOTICES.md`。
 - DeepSeek Harness：MIT；KiCad：GPL-3.0-or-later。二者通过 git 子模块引用，许可文本保留在各自目录中。
-- `dsh-autoeda/prebuilt/autoeda-engine/autoeda_engine.wasm` / `autoeda_engine.js` 是由 KiCad 10.0.5 C++
+- `dsh-autoeda/prebuilt/autoeda-engine/autoeda_engine.wasm` / `autoeda_engine.js` 是由 KiCad 10.0.9 C++
   编译的预构建产物，按 **GPL-3.0-or-later** 分发；包内同时附带
   `LICENSE-GPL-3.0-or-later`、`THIRD_PARTY_LICENSES.md` 与 `LICENSE-EMSCRIPTEN`。
-- `dsh-autoeda/prebuilt/kicad-wasm/dist/kicad_wasm.js` 与 `kicad_wasm.wasm` 同样是由 KiCad 10.0.5 C++
+- `dsh-autoeda/prebuilt/kicad-wasm/dist/kicad_wasm.js` 与 `kicad_wasm.wasm` 同样是由 KiCad 10.0.9 C++
   源码（`libs/sexpr`、`libs/kimath`）编译的预构建衍生品，按 **GPL-3.0-or-later** 分发；包内附带
   `prebuilt/kicad-wasm/LICENSE-GPL-3.0-or-later`，对应源码为 `kicad-wasm/` 与 `kicad-source/` 子模块。

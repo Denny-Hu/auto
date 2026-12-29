@@ -1,6 +1,6 @@
 # autoeda-engine — 独立 WASM 引擎模块
 
-`autoeda-engine/` 是浏览器内 KiCad 路线的独立 C++/Emscripten 引擎模块。它把 KiCad 10.0.5 的
+`autoeda-engine/` 是浏览器内 KiCad 路线的独立 C++/Emscripten 引擎模块。它把 KiCad 10.0.9 的
 `libs/kimath` 几何内核、`TITLE_BLOCK` 文档对象与 `PAGE_INFO` 纸张对象编译成
 `autoeda_engine.wasm` + `autoeda_engine.js`，并以 [`versions.json`](versions.json) 作为声明式版本事实源。
 旧的 `kicad-wasm/` 保持原位，继续承载 M0/M1 诊断与既有工作台链路；两者并存。
@@ -12,7 +12,7 @@
 | `engine` | `0.1.0` | 本模块引擎版本 |
 | `api` | `1` | C ABI 版本（`ae_engine_abi()` 返回 `1`） |
 | `emscripten` | `7.0.5` | 固定构建工具链，仅声明，不写入 WASM 二进制 |
-| `kicad` | `10.0.5` | `versions.json` 声明的构建版本（`kicad-source/` 子模块已于 2026-12-29 升至 10.0.9，尚未按 10.0.9 重编） |
+| `kicad` | `10.0.9` | `versions.json` 声明的构建版本，与 `kicad-source/cmake/KiCadVersion.cmake` 核对 |
 | `artifact` | `autoeda_engine.wasm` | WASM 产物名 |
 | `loader` | `autoeda_engine.js` | Emscripten loader 名 |
 | `license` | `GPL-3.0-or-later` | 衍生自 KiCad C++ 的产物许可 |
@@ -126,6 +126,6 @@ autoeda-engine/
 
 ## 许可
 
-`autoeda_engine.wasm` 与 `autoeda_engine.js` 是 KiCad 10.0.5 C++ 源码的衍生构建产物，按
+`autoeda_engine.wasm` 与 `autoeda_engine.js` 是 KiCad 10.0.9 C++ 源码的衍生构建产物，按
 **GPL-3.0-or-later** 分发。构建与发布时会复制 KiCad GPL 文本、KiCad 第三方许可声明与 Emscripten
 许可到产物目录；DSH 插件包的 `THIRD_PARTY_NOTICES.md` 也记录这些交付物。

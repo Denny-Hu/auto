@@ -108,7 +108,7 @@ dsh --profile web --dump-config   # 应出现 "# == @auto/dsh-autoeda" 这一层
   `versions.json`。路由只服务固定 allowlist，成功响应带 `Cache-Control: no-store` 与
   `X-Content-Type-Options: nosniff`，不提供任意文件；
 - 工作台启动时先 `fetch('/autoeda-wasm/versions.json', { cache: 'no-store' })`，核对 Emscripten
-  `7.0.5`、KiCad `10.0.5`、engine `0.1.0`、ABI `1`、artifact/loader 名与 GPL 许可声明，再把声明写入
+  `7.0.5`、KiCad `10.0.9`、engine `0.1.0`、ABI `1`、artifact/loader 名与 GPL 许可声明，再把声明写入
   `window.__autoeda.declaration` 并在页面 `#autoeda-declaration` 中显示；声明不匹配会使启动失败；
 - Worker 命令总线保留 `ping`、`sexpr.parse`、`geometry.selftest`、`geometry.segIntersect`、
   `geometry.segDistance`、`geometry.rotate`、`geometry.arcCenter`，并新增 `engine.command`。后者首次调用时
@@ -431,11 +431,11 @@ node tests/dsh-workbench-smoke.mjs $url
 `THIRD_PARTY_NOTICES.md` 与 `LICENSE`。DeepSeek Harness（MIT）与 KiCad（GPL-3.0-or-later）以
 git 子模块形式引用，本包不复制它们的源码；运行期调用本机安装的 `kicad-cli` 与符号库。
 
-`prebuilt/autoeda-engine/autoeda_engine.wasm` 与 `autoeda_engine.js` 是由 KiCad 10.0.5 C++ 源码编译的
+`prebuilt/autoeda-engine/autoeda_engine.wasm` 与 `autoeda_engine.js` 是由 KiCad 10.0.9 C++ 源码编译的
 预构建衍生品，按 **GPL-3.0-or-later** 随包分发。对应 GPL 原文、KiCad 第三方许可声明与 Emscripten 许可
 分别位于 `prebuilt/autoeda-engine/LICENSE-GPL-3.0-or-later`、`THIRD_PARTY_LICENSES.md` 与
 `LICENSE-EMSCRIPTEN`；详见 `THIRD_PARTY_NOTICES.md`。
 
-`prebuilt/kicad-wasm/dist/kicad_wasm.js` 与 `kicad_wasm.wasm` 同样是由 KiCad 10.0.5 C++ 源码
+`prebuilt/kicad-wasm/dist/kicad_wasm.js` 与 `kicad_wasm.wasm` 同样是由 KiCad 10.0.9 C++ 源码
 （`libs/sexpr`、`libs/kimath`）编译的预构建衍生品，按 **GPL-3.0-or-later** 随包分发；GPL 原文位于
 `prebuilt/kicad-wasm/LICENSE-GPL-3.0-or-later`，对应源码为 `kicad-wasm/` 与 `kicad-source/` 子模块。
